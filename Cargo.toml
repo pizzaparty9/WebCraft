@@ -1,0 +1,34 @@
+[package]
+name = "Web_Craft"
+version = "0.1.0"
+edition = "2024"
+description = "WebCraft: a native Rust visual authoring workspace with a live DOM canvas and two-way code sync."
+
+[[bin]]
+name = "WebCraft"
+path = "src/main.rs"
+
+[dependencies]
+dw_engine = { path = "engine" }
+html5ever = "0.27"
+eframe = "0.37"
+egui = "0.37"
+lyon_path = "1"
+lyon_tessellation = "1"
+ropey = "1.6"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+rfd = "0.17"
+walkdir = "2.5"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

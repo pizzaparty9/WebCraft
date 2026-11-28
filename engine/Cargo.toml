@@ -1,0 +1,15 @@
+[package]
+name = "dw_engine"
+version = "0.1.0"
+edition = "2021"
+description = "Parsing, DOM mapping and two-way sync core for the Studio authoring workspace."
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
