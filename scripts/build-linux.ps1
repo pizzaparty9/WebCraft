@@ -8,6 +8,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'package-release.ps1')
 $target = 'x86_64-unknown-linux-gnu'
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -84,7 +85,7 @@ try {
     } finally {
         Pop-Location
     }
-    Write-Host "Built $target. Default output: target\$target\release\WebCraft"
+    New-WebCraftArchive -Target $target -Platform linux
 } finally {
     foreach ($name in $saved.Keys) {
         [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')

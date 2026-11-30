@@ -16,7 +16,12 @@ requested Rust target (`rustup target add aarch64-pc-windows-msvc` or
 Visual Studio's C++ Clang tools for Windows. The script looks for Clang in
 Visual Studio if it is not on PATH; it does not change the system PATH.
 Builds use the lockfile and default to
-`target\<target-triple>\release\WebCraft.exe`.
+`target\<target-triple>\release\WebCraft.exe`. After a successful build, each
+script creates `dist\WebCraft-<version>-<target-triple>.zip`, replacing the
+previous archive with that name. Each Windows archive contains the executable,
+the matching Visual C++ redistributable runtime DLL from Visual Studio, and
+instructions. Install the matching Visual C++ redistributable component in
+Visual Studio if packaging cannot find it.
 
 The Linux script cross-compiles on Windows for x64 Linux:
 
@@ -34,9 +39,33 @@ libraries (including fontconfig) and their `.pc` files. The cross-compiler must
 support `--sysroot`. These are not installed by rustup or by the script. The
 script searches standard Debian-style pkg-config directories inside the
 sysroot. The resulting `target\x86_64-unknown-linux-gnu\release\WebCraft` is
-for Linux, not Windows; its runtime libraries and glibc must be compatible
-with the destination Linux system. If `CARGO_TARGET_DIR` is set, Cargo uses
-that output directory instead.
+for Linux, not Windows. The ZIP contains the executable and launch instructions,
+but not Linux system libraries; the destination's runtime libraries and glibc
+must be compatible with the build sysroot. After extracting it on Linux, run
+`chmod +x WebCraft` before `./WebCraft`. If `CARGO_TARGET_DIR` is set, Cargo
+uses that build output directory instead; ZIPs still go to `dist`.
+
+The ZIPs are portable folders, not installers. The Northlight sample HTML and
+CSS, two small demo sites, and the logo are embedded in the executable; no
+separate sample files are needed in the ZIP. On startup the application writes
+the sample sites into its data directory. On Windows this is under
+`%LOCALAPPDATA%\WebCraft`; when `LOCALAPPDATA` is absent, it falls back to
+the system temporary directory. The optional Silverlake test workspace is not
+included in this repository or the ZIP. Keep your own edits outside the
+generated Northlight sample: its HTML and CSS are overwritten when the
+application's internal sample version changes.
+
+## Versioning
+
+The application version is the `version` field in the root `Cargo.toml`,
+currently `0.1.0`. Cargo uses semantic versioning (`major.minor.patch`); for
+example, `0.1.1` could identify a bug-fix release. Update that field and run
+`cargo check` to update the lockfile before a release; the release scripts use
+`--locked` and will not update it themselves. The build scripts read the version from
+Cargo metadata, so ZIP names follow the manifest. The engine is a separate
+crate with its own version. The sample site's internal `SAMPLE_VERSION` tracks
+sample-data updates and is independent of the application version. No
+automatic version bump or release tagging is configured.
 
 The scripts stop on errors and do not install tools or change the system PATH.
 If PowerShell blocks scripts, invoke one for that process only with, for

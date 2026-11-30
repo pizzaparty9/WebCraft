@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'package-release.ps1')
 $root = Split-Path -Parent $PSScriptRoot
 $target = if ($Architecture -eq 'arm64') {
     'aarch64-pc-windows-msvc'
@@ -66,7 +67,7 @@ try {
         Pop-Location
     }
 
-    Write-Host "Built $target. Default output: target\$target\release\WebCraft.exe"
+    New-WebCraftArchive -Target $target -Platform $Architecture
 } finally {
     $env:PATH = $originalPath
 }
