@@ -16,7 +16,7 @@ use eframe::egui;
 use egui::{Pos2, Rect};
 
 use crate::preview::HitBox;
-use crate::{hit_test, NodeId};
+use crate::{NodeId, hit_test};
 use dw_engine::NNode;
 
 /// One element in the runtime DOM. The arena owns the nodes, so children are
@@ -192,10 +192,7 @@ impl DomTree {
                     attached = true;
                     break;
                 }
-                parent = nodes
-                    .get(parent as usize)
-                    .map(|n| n.parent)
-                    .unwrap_or(-1);
+                parent = nodes.get(parent as usize).map(|n| n.parent).unwrap_or(-1);
                 guard += 1;
             }
             if !attached {
@@ -299,9 +296,27 @@ mod tests {
         let mut tree = DomTree::new();
         let mut page = HashMap::new();
         page.insert("id".into(), "page".into());
-        let root = tree.push("body", HashMap::new(), Rect::from_min_size(Pos2::ZERO, vec2(300.0, 200.0)), 1, 1);
-        let card = tree.push("div", page, Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(200.0, 100.0)), 2, 2);
-        let title = tree.push("h1", HashMap::new(), Rect::from_min_size(Pos2::new(30.0, 30.0), vec2(120.0, 40.0)), 3, 3);
+        let root = tree.push(
+            "body",
+            HashMap::new(),
+            Rect::from_min_size(Pos2::ZERO, vec2(300.0, 200.0)),
+            1,
+            1,
+        );
+        let card = tree.push(
+            "div",
+            page,
+            Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(200.0, 100.0)),
+            2,
+            2,
+        );
+        let title = tree.push(
+            "h1",
+            HashMap::new(),
+            Rect::from_min_size(Pos2::new(30.0, 30.0), vec2(120.0, 40.0)),
+            3,
+            3,
+        );
         tree.add_child(NodeId(0), root);
         tree.add_child(root, card);
         tree.add_child(card, title);
@@ -342,10 +357,34 @@ mod tests {
         );
         // Three <p> elements and two <div> wrappers share tag names, exactly
         // like the sample pages. Overlapping text blocks must not collide.
-        let first = tree.push("p", HashMap::new(), Rect::from_min_size(Pos2::new(10.0, 10.0), vec2(200.0, 80.0)), 11, 2);
-        let second = tree.push("p", HashMap::new(), Rect::from_min_size(Pos2::new(10.0, 10.0), vec2(200.0, 80.0)), 12, 3);
-        let child = tree.push("div", HashMap::new(), Rect::from_min_size(Pos2::new(30.0, 20.0), vec2(80.0, 40.0)), 13, 4);
-        let third = tree.push("h3", HashMap::new(), Rect::from_min_size(Pos2::new(150.0, 10.0), vec2(150.0, 80.0)), 14, 5);
+        let first = tree.push(
+            "p",
+            HashMap::new(),
+            Rect::from_min_size(Pos2::new(10.0, 10.0), vec2(200.0, 80.0)),
+            11,
+            2,
+        );
+        let second = tree.push(
+            "p",
+            HashMap::new(),
+            Rect::from_min_size(Pos2::new(10.0, 10.0), vec2(200.0, 80.0)),
+            12,
+            3,
+        );
+        let child = tree.push(
+            "div",
+            HashMap::new(),
+            Rect::from_min_size(Pos2::new(30.0, 20.0), vec2(80.0, 40.0)),
+            13,
+            4,
+        );
+        let third = tree.push(
+            "h3",
+            HashMap::new(),
+            Rect::from_min_size(Pos2::new(150.0, 10.0), vec2(150.0, 80.0)),
+            14,
+            5,
+        );
         tree.add_child(NodeId(0), body);
         tree.add_child(body, first);
         tree.add_child(body, second);

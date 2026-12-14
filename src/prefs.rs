@@ -7,11 +7,11 @@
 //! window behaves like the reference and can be wired up as features land.
 
 use eframe::egui::{
-    self, Align2, Color32, ComboBox, Context, FontId, Margin, Pos2, Rect, RichText,
-    ScrollArea, Sense, Stroke, Ui, Vec2,
+    self, Align2, Color32, ComboBox, Context, FontId, Margin, Pos2, Rect, RichText, ScrollArea,
+    Sense, Stroke, Ui, Vec2,
 };
 
-use crate::{theme, App};
+use crate::{App, theme};
 
 pub const CATEGORIES: [&str; 25] = [
     "General",
@@ -320,7 +320,11 @@ fn check(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
 }
 
 fn radio(ui: &mut Ui, value: &mut usize, index: usize, label: &str) -> bool {
-    ui.add(egui::RadioButton::new(*value == index, RichText::new(label).size(11.5))).clicked()
+    ui.add(egui::RadioButton::new(
+        *value == index,
+        RichText::new(label).size(11.5),
+    ))
+    .clicked()
         && {
             *value = index;
             true
@@ -384,10 +388,12 @@ impl App {
         let mut active = self.d.pref_cat.min(CATEGORIES.len() - 1);
         let mut close = false;
         let mut apply = false;
+        let mut open = true;
 
         let win = egui::Window::new("Preferences")
             .collapsible(false)
             .resizable(false)
+            .open(&mut open)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .fixed_size(Vec2::new(778.0, 566.0))
             .frame(
@@ -469,7 +475,11 @@ impl App {
                                         Align2::LEFT_CENTER,
                                         CATEGORIES[i],
                                         body_text(),
-                                        if i == active { Color32::WHITE } else { theme::TEXT },
+                                        if i == active {
+                                            Color32::WHITE
+                                        } else {
+                                            theme::TEXT
+                                        },
                                     );
                                     if resp.clicked() {
                                         click = Some(i);
@@ -483,7 +493,10 @@ impl App {
                 active = i;
             }
             ui.painter().line_segment(
-                [Pos2::new(list.right(), list.top()), Pos2::new(list.right(), list.bottom())],
+                [
+                    Pos2::new(list.right(), list.top()),
+                    Pos2::new(list.right(), list.bottom()),
+                ],
                 Stroke::new(1.0, theme::BORDER),
             );
 
@@ -555,7 +568,10 @@ impl App {
                 [bar.left_top(), bar.right_top()],
                 Stroke::new(1.0, theme::BORDER),
             );
-            let help_rect = Rect::from_min_size(Pos2::new(bar.left() + 20.0, bar.top() + 12.0), Vec2::new(66.0, 21.0));
+            let help_rect = Rect::from_min_size(
+                Pos2::new(bar.left() + 20.0, bar.top() + 12.0),
+                Vec2::new(66.0, 21.0),
+            );
             let help = ui.interact(help_rect, egui::Id::new("dw_pref_help"), Sense::click());
             ui.painter().rect_stroke(
                 help_rect,
@@ -574,8 +590,14 @@ impl App {
                 self.toast("Preferences help: pick a category on the left, then Apply");
             }
 
-            let apply_rect = Rect::from_min_size(Pos2::new(bar.right() - 96.0, bar.top() + 11.0), Vec2::new(76.0, 23.0));
-            let close_rect = Rect::from_min_size(Pos2::new(apply_rect.left() - 86.0, bar.top() + 11.0), Vec2::new(76.0, 23.0));
+            let apply_rect = Rect::from_min_size(
+                Pos2::new(bar.right() - 96.0, bar.top() + 11.0),
+                Vec2::new(76.0, 23.0),
+            );
+            let close_rect = Rect::from_min_size(
+                Pos2::new(apply_rect.left() - 86.0, bar.top() + 11.0),
+                Vec2::new(76.0, 23.0),
+            );
             let close_btn = ui.interact(close_rect, egui::Id::new("dw_pref_close"), Sense::click());
             ui.painter().rect_stroke(
                 close_rect,
@@ -628,14 +650,17 @@ impl App {
         if apply {
             self.prefs.opts = opts;
             self.persist_chrome();
-            if !self.prefs.opts.show_start_screen && self.screen == crate::Screen::Welcome && !self.recents.is_empty() {
+            if !self.prefs.opts.show_start_screen
+                && self.screen == crate::Screen::Welcome
+                && !self.recents.is_empty()
+            {
                 if let Some(path) = self.recents.first().cloned() {
                     self.open_document_in_site(path);
                 }
             }
             self.toast("Preferences applied");
         }
-        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !open || close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.dialog = crate::Dialog::None;
         }
     }
@@ -647,39 +672,96 @@ impl App {
         section(ui, "Document options:", |ui| {
             check(ui, &mut o.show_start_screen, "Show Start Screen");
             check(ui, &mut o.reopen_documents, "Reopen documents on startup");
-            check(ui, &mut o.warn_read_only, "Warn when opening read-only files");
+            check(
+                ui,
+                &mut o.warn_read_only,
+                "Warn when opening read-only files",
+            );
             check(ui, &mut o.enable_related_files, "Enable Related Files");
             ui.horizontal(|ui| {
                 ui.add_space(18.0);
-                ui.label(RichText::new("Discover Dynamically-Related Files:").size(11.0).color(theme::TEXT_DIM));
-                combo(ui, "dw_pref_related", &mut o.related_discovery, &["Manually", "Automatically"], 120.0);
+                ui.label(
+                    RichText::new("Discover Dynamically-Related Files:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                combo(
+                    ui,
+                    "dw_pref_related",
+                    &mut o.related_discovery,
+                    &["Manually", "Automatically"],
+                    120.0,
+                );
             });
         });
         ui.add_space(6.0);
         section(ui, "", |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Update links when moving files:").size(11.0).color(theme::TEXT_DIM));
-                combo(ui, "dw_pref_links", &mut o.update_links, &["Prompt", "Always", "Never"], 120.0);
+                ui.label(
+                    RichText::new("Update links when moving files:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                combo(
+                    ui,
+                    "dw_pref_links",
+                    &mut o.update_links,
+                    &["Prompt", "Always", "Never"],
+                    120.0,
+                );
             });
             ui.add_space(4.0);
-            check(ui, &mut o.show_insert_dialog, "Show dialog when inserting objects");
+            check(
+                ui,
+                &mut o.show_insert_dialog,
+                "Show dialog when inserting objects",
+            );
         });
         ui.add_space(8.0);
         section(ui, "Editing options:", |ui| {
             check(ui, &mut o.dbl_byte_input, "Enable double-byte inline input");
-            check(ui, &mut o.plain_after_heading, "Switch to plain paragraph after heading");
-            check(ui, &mut o.multiple_spaces, "Allow multiple consecutive spaces");
-            check(ui, &mut o.strong_em, "Use <strong> and <em> in place of <b> and <i>");
-            check(ui, &mut o.warn_editable_nested, "Warn when placing editable regions within <p> or <h1>-<h6> tags");
-            check(ui, &mut o.limit_undo_document, "Limit undo actions to the active document");
+            check(
+                ui,
+                &mut o.plain_after_heading,
+                "Switch to plain paragraph after heading",
+            );
+            check(
+                ui,
+                &mut o.multiple_spaces,
+                "Allow multiple consecutive spaces",
+            );
+            check(
+                ui,
+                &mut o.strong_em,
+                "Use <strong> and <em> in place of <b> and <i>",
+            );
+            check(
+                ui,
+                &mut o.warn_editable_nested,
+                "Warn when placing editable regions within <p> or <h1>-<h6> tags",
+            );
+            check(
+                ui,
+                &mut o.limit_undo_document,
+                "Limit undo actions to the active document",
+            );
         });
         ui.add_space(10.0);
         section(ui, "", |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Maximum number of history steps:").size(11.0).color(theme::TEXT_DIM));
+                ui.label(
+                    RichText::new("Maximum number of history steps:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
                 let mut steps = o.history_steps as i32;
                 if ui
-                    .add(egui::DragValue::new(&mut steps).range(1..=200).speed(1.0).fixed_decimals(0))
+                    .add(
+                        egui::DragValue::new(&mut steps)
+                            .range(1..=200)
+                            .speed(1.0)
+                            .fixed_decimals(0),
+                    )
                     .changed()
                 {
                     o.history_steps = steps.clamp(1, 200) as u32;
@@ -687,12 +769,22 @@ impl App {
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Spelling dictionary:").size(11.0).color(theme::TEXT_DIM));
+                ui.label(
+                    RichText::new("Spelling dictionary:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
                 combo(
                     ui,
                     "dw_pref_dict",
                     &mut o.spelling_dict,
-                    &["English (United States)", "English (United Kingdom)", "Deutsch", "Français", "Español"],
+                    &[
+                        "English (United States)",
+                        "English (United Kingdom)",
+                        "Deutsch",
+                        "Français",
+                        "Español",
+                    ],
                     190.0,
                 );
             });
@@ -701,13 +793,26 @@ impl App {
 
     fn pref_accessibility(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "Accessibility");
-        ui.label(RichText::new("Show attributes when inserting:").size(11.0).color(theme::TEXT_DIM));
+        ui.label(
+            RichText::new("Show attributes when inserting:")
+                .size(11.0)
+                .color(theme::TEXT_DIM),
+        );
         ui.add_space(6.0);
         ui.vertical(|ui| {
-            check(ui, &mut o.a11y_media, "Media");            ui.add_space(4.0);
-            check(ui, &mut o.a11y_keep_focus, "Keep focus in the panel when opening");
+            check(ui, &mut o.a11y_media, "Media");
             ui.add_space(4.0);
-            check(ui, &mut o.a11y_offscreen, "Offscreen rendering (need to disable when using screen readers)");
+            check(
+                ui,
+                &mut o.a11y_keep_focus,
+                "Keep focus in the panel when opening",
+            );
+            ui.add_space(4.0);
+            check(
+                ui,
+                &mut o.a11y_offscreen,
+                "Offscreen rendering (need to disable when using screen readers)",
+            );
         });
     }
 
@@ -717,17 +822,29 @@ impl App {
             check(ui, &mut o.indent_use, "with");
             ui.horizontal(|ui| {
                 let mut n = o.indent_size as i32;
-                if ui.add(egui::DragValue::new(&mut n).range(1..=12).fixed_decimals(0)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut n).range(1..=12).fixed_decimals(0))
+                    .changed()
+                {
                     o.indent_size = n.clamp(1, 12) as u32;
                 }
-                combo(ui, "dw_pref_indent_unit", &mut o.indent_unit, &["Spaces", "Tabs"], 100.0);
+                combo(
+                    ui,
+                    "dw_pref_indent_unit",
+                    &mut o.indent_unit,
+                    &["Spaces", "Tabs"],
+                    100.0,
+                );
             });
         });
         ui.add_space(6.0);
         section(ui, "Tab size:", |ui| {
             ui.horizontal(|ui| {
                 let mut n = o.tab_size as i32;
-                if ui.add(egui::DragValue::new(&mut n).range(1..=12).fixed_decimals(0)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut n).range(1..=12).fixed_decimals(0))
+                    .changed()
+                {
                     o.tab_size = n.clamp(1, 12) as u32;
                 }
                 check(ui, &mut o.insert_spaces, "Insert as spaces");
@@ -735,19 +852,36 @@ impl App {
         });
         ui.add_space(6.0);
         section(ui, "Emmet:", |ui| {
-            check(ui, &mut o.emmet_tab, "Expand abbreviations using the Tab key");
+            check(
+                ui,
+                &mut o.emmet_tab,
+                "Expand abbreviations using the Tab key",
+            );
         });
         ui.add_space(6.0);
         section(ui, "Line break type:", |ui| {
-            combo(ui, "dw_pref_break", &mut o.line_break, &["CR LF (Windows)", "LF (Mac OS X)", "CR (Macintosh)"], 170.0);
+            combo(
+                ui,
+                "dw_pref_break",
+                &mut o.line_break,
+                &["CR LF (Windows)", "LF (Mac OS X)", "CR (Macintosh)"],
+                170.0,
+            );
         });
         ui.add_space(6.0);
         section(ui, "TD tag:", |ui| {
-            check(ui, &mut o.td_no_break, "Do not include a break inside the TD tag");
+            check(
+                ui,
+                &mut o.td_no_break,
+                "Do not include a break inside the TD tag",
+            );
         });
         ui.add_space(6.0);
         section(ui, "Advanced Formatting:", |ui| {
-            if ui.button(RichText::new("Tag Libraries…").size(11.0)).clicked() {
+            if ui
+                .button(RichText::new("Tag Libraries…").size(11.0))
+                .clicked()
+            {
                 // The library list is shared with the code formatter; nothing to
                 // edit in this build yet.
             }
@@ -756,7 +890,10 @@ impl App {
         section(ui, "Minimum code folding size:", |ui| {
             ui.horizontal(|ui| {
                 let mut n = o.fold_min as i32;
-                if ui.add(egui::DragValue::new(&mut n).range(1..=99).fixed_decimals(0)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut n).range(1..=99).fixed_decimals(0))
+                    .changed()
+                {
                     o.fold_min = n.clamp(1, 99) as u32;
                 }
                 ui.label(RichText::new("lines").size(11.0).color(theme::TEXT_DIM));
@@ -768,9 +905,18 @@ impl App {
         page_title(ui, "Code Hints");
         section(ui, "Close tags:", |ui| {
             if radio(ui, &mut o.close_tags, 0, "After typing \u{201c}</\u{201d}") {}
-            if radio(ui, &mut o.close_tags, 1, "After typing the open tags \u{201c}>\u{201d}") {}
+            if radio(
+                ui,
+                &mut o.close_tags,
+                1,
+                "After typing the open tags \u{201c}>\u{201d}",
+            ) {}
             if radio(ui, &mut o.close_tags, 2, "Never") {}
-            check(ui, &mut o.auto_indent_close, "Enable auto-indent for close tags");
+            check(
+                ui,
+                &mut o.auto_indent_close,
+                "Enable auto-indent for close tags",
+            );
         });
         ui.add_space(12.0);
         section(ui, "Options:", |ui| {
@@ -787,8 +933,16 @@ impl App {
     fn pref_code_rewriting(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "Code Rewriting");
         section(ui, "Rewrite code:", |ui| {
-            check(ui, &mut o.rewrite_invalid, "Fix invalidly nested and unclosed tags");
-            check(ui, &mut o.rename_form_items, "Rename form items when pasting");
+            check(
+                ui,
+                &mut o.rewrite_invalid,
+                "Fix invalidly nested and unclosed tags",
+            );
+            check(
+                ui,
+                &mut o.rename_form_items,
+                "Rename form items when pasting",
+            );
             check(ui, &mut o.remove_extra_close, "Remove extra closing tags");
             ui.add_enabled_ui(false, |ui| {
                 let mut warn = o.warn_fixing;
@@ -808,13 +962,32 @@ impl App {
         });
         ui.add_space(8.0);
         section(ui, "Special characters:", |ui| {
-            check(ui, &mut o.encode_attr, "Encode <, >, &, and \u{201c} in attribute values using &;");
+            check(
+                ui,
+                &mut o.encode_attr,
+                "Encode <, >, &, and \u{201c} in attribute values using &;",
+            );
         });
         ui.add_space(8.0);
         section(ui, "URL encoding:", |ui| {
-            if radio(ui, &mut o.url_encoding, 0, "Do not encode special characters") {}
-            if radio(ui, &mut o.url_encoding, 1, "Encode special characters in URLs using &#") {}
-            if radio(ui, &mut o.url_encoding, 2, "Encode special characters in URLs using %") {}
+            if radio(
+                ui,
+                &mut o.url_encoding,
+                0,
+                "Do not encode special characters",
+            ) {}
+            if radio(
+                ui,
+                &mut o.url_encoding,
+                1,
+                "Encode special characters in URLs using &#",
+            ) {}
+            if radio(
+                ui,
+                &mut o.url_encoding,
+                2,
+                "Encode special characters in URLs using %",
+            ) {}
         });
     }
 
@@ -828,15 +1001,38 @@ impl App {
         ui.add_space(8.0);
         ui.vertical(|ui| {
             if radio(ui, &mut o.paste_mode, 0, "Text only") {}
-            if radio(ui, &mut o.paste_mode, 1, "Text with structure (paragraphs, lists, tables, etc.)") {}
-            if radio(ui, &mut o.paste_mode, 2, "Text with structure plus basic formatting (bold, italic)") {}
-            if radio(ui, &mut o.paste_mode, 3, "Text with structure plus full formatting (bold, italic, styles)") {}
+            if radio(
+                ui,
+                &mut o.paste_mode,
+                1,
+                "Text with structure (paragraphs, lists, tables, etc.)",
+            ) {}
+            if radio(
+                ui,
+                &mut o.paste_mode,
+                2,
+                "Text with structure plus basic formatting (bold, italic)",
+            ) {}
+            if radio(
+                ui,
+                &mut o.paste_mode,
+                3,
+                "Text with structure plus full formatting (bold, italic, styles)",
+            ) {}
         });
         ui.add_space(14.0);
         ui.vertical(|ui| {
             check(ui, &mut o.retain_line_breaks, "Retain line breaks");
-            check(ui, &mut o.clean_word_spacing, "Clean up Word paragraph spacing");
-            check(ui, &mut o.smart_quotes, "Convert smart quotes to straight quotes");
+            check(
+                ui,
+                &mut o.clean_word_spacing,
+                "Clean up Word paragraph spacing",
+            );
+            check(
+                ui,
+                &mut o.smart_quotes,
+                "Convert smart quotes to straight quotes",
+            );
         });
     }
 
@@ -852,8 +1048,18 @@ impl App {
         });
         ui.add_space(12.0);
         section(ui, "When editing CSS rules:", |ui| {
-            if radio(ui, &mut o.css_edit_shorthand, 0, "If original used shorthand") {}
-            if radio(ui, &mut o.css_edit_shorthand, 1, "According to settings above") {}
+            if radio(
+                ui,
+                &mut o.css_edit_shorthand,
+                0,
+                "If original used shorthand",
+            ) {}
+            if radio(
+                ui,
+                &mut o.css_edit_shorthand,
+                1,
+                "According to settings above",
+            ) {}
             ui.add_space(2.0);
             check(ui, &mut o.open_css_modified, "Open CSS files when modified");
         });
@@ -868,7 +1074,11 @@ impl App {
 
     fn pref_extract(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "Extract");
-        ui.label(RichText::new("Save extracted images as:").size(11.0).color(theme::TEXT_DIM));
+        ui.label(
+            RichText::new("Save extracted images as:")
+                .size(11.0)
+                .color(theme::TEXT_DIM),
+        );
         ui.add_space(6.0);
         ui.vertical(|ui| {
             if radio(ui, &mut o.extract_format, 0, "PNG-8 Alpha") {}
@@ -877,8 +1087,16 @@ impl App {
         });
         ui.add_space(16.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Extract for Devices").size(11.0).color(theme::TEXT_DIM));
-            ui.label(RichText::new("(Learn more)").size(10.5).color(theme::ACCENT));
+            ui.label(
+                RichText::new("Extract for Devices")
+                    .size(11.0)
+                    .color(theme::TEXT_DIM),
+            );
+            ui.label(
+                RichText::new("(Learn more)")
+                    .size(10.5)
+                    .color(theme::ACCENT),
+            );
         });
         ui.add_space(6.0);
 
@@ -902,7 +1120,11 @@ impl App {
                     let (r, _) = ui.allocate_exact_size(Vec2::new(4.0, 16.0), Sense::hover());
                     let _ = r;
                     ui.add_space(24.0);
-                    ui.label(RichText::new("Extract as").size(10.5).color(theme::TEXT_DIM));
+                    ui.label(
+                        RichText::new("Extract as")
+                            .size(10.5)
+                            .color(theme::TEXT_DIM),
+                    );
                     ui.add_space(66.0);
                     ui.label(RichText::new("Suffix").size(10.5).color(theme::TEXT_DIM));
                     ui.add_space(52.0);
@@ -923,8 +1145,18 @@ impl App {
             });
         ui.add_space(14.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Preferred font unit:").size(11.0).color(theme::TEXT_DIM));
-            combo(ui, "dw_pref_font_unit", &mut o.font_unit, &["px", "em", "rem", "%"], 110.0);
+            ui.label(
+                RichText::new("Preferred font unit:")
+                    .size(11.0)
+                    .color(theme::TEXT_DIM),
+            );
+            combo(
+                ui,
+                "dw_pref_font_unit",
+                &mut o.font_unit,
+                &["px", "em", "rem", "%"],
+                110.0,
+            );
         });
         ui.add_space(14.0);
         ui.separator();
@@ -938,7 +1170,11 @@ impl App {
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Cache used:").size(10.5).color(theme::TEXT_DIM));
+            ui.label(
+                RichText::new("Cache used:")
+                    .size(10.5)
+                    .color(theme::TEXT_DIM),
+            );
             ui.label(RichText::new("0 MB").size(10.5));
             ui.add_space(10.0);
             if ui.button(RichText::new("Clear Cache").size(10.5)).clicked() {}
@@ -951,14 +1187,31 @@ impl App {
         page_title(ui, "File Compare");
         section(ui, "Compare:", |ui| {
             check(ui, &mut o.compare_by_content, "Compare files by content");
-            check(ui, &mut o.compare_ignore_whitespace, "Ignore whitespace differences");
+            check(
+                ui,
+                &mut o.compare_ignore_whitespace,
+                "Ignore whitespace differences",
+            );
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Show changes:").size(11.0).color(theme::TEXT_DIM));
-                combo(ui, "dw_pref_cmp_layout", &mut o.compare_layout, &["Inline", "Side by side"], 130.0);
+                ui.label(
+                    RichText::new("Show changes:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                combo(
+                    ui,
+                    "dw_pref_cmp_layout",
+                    &mut o.compare_layout,
+                    &["Inline", "Side by side"],
+                    130.0,
+                );
             });
         });
         ui.add_space(12.0);
-        hint(ui, "Compared files open in a split view with the differences highlighted.");
+        hint(
+            ui,
+            "Compared files open in a split view with the differences highlighted.",
+        );
     }
 
     fn pref_editors(ui: &mut Ui, o: &mut PrefOptions) {
@@ -972,7 +1225,10 @@ impl App {
             hint(ui, "Extensions handled by the built-in code editor.");
         });
         ui.add_space(12.0);
-        if ui.button(RichText::new("External Editors…").size(11.0)).clicked() {}
+        if ui
+            .button(RichText::new("External Editors…").size(11.0))
+            .clicked()
+        {}
     }
 
     fn pref_fonts(ui: &mut Ui, o: &mut PrefOptions) {
@@ -988,28 +1244,49 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Size:").size(11.0).color(theme::TEXT_DIM));
                 let mut n = o.font_size as i32;
-                if ui.add(egui::DragValue::new(&mut n).range(8..=24).fixed_decimals(0)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut n).range(8..=24).fixed_decimals(0))
+                    .changed()
+                {
                     o.font_size = n.clamp(8, 24) as u32;
                 }
                 ui.label(RichText::new("pt").size(10.5).color(theme::TEXT_FAINT));
             });
         });
         ui.add_space(12.0);
-        hint(ui, "Code text size and the line-number gutter live in Customize Workspace.");
+        hint(
+            ui,
+            "Code text size and the line-number gutter live in Customize Workspace.",
+        );
     }
 
     fn pref_git(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "Git");
         section(ui, "Version control:", |ui| {
             check(ui, &mut o.git_enabled, "Enable Git integration");
-            check(ui, &mut o.git_auto_stage, "Automatically stage deleted files");
+            check(
+                ui,
+                &mut o.git_auto_stage,
+                "Automatically stage deleted files",
+            );
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Default branch:").size(11.0).color(theme::TEXT_DIM));
-                ui.add(egui::TextEdit::singleline(&mut o.git_branch).desired_width(160.0).font(FontId::monospace(10.5)));
+                ui.label(
+                    RichText::new("Default branch:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut o.git_branch)
+                        .desired_width(160.0)
+                        .font(FontId::monospace(10.5)),
+                );
             });
         });
         ui.add_space(12.0);
-        hint(ui, "The Git panel shows status, the diff and the commit history.");
+        hint(
+            ui,
+            "The Git panel shows status, the diff and the commit history.",
+        );
     }
 
     fn pref_highlighting(ui: &mut Ui, o: &mut PrefOptions) {
@@ -1018,8 +1295,18 @@ impl App {
             check(ui, &mut o.hl_colours, "Enable syntax colouring");
             check(ui, &mut o.hl_bold_tags, "Bold tag names");
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Colour theme:").size(11.0).color(theme::TEXT_DIM));
-                combo(ui, "dw_pref_hl_theme", &mut o.hl_theme, &["Dark (default)", "High contrast"], 150.0);
+                ui.label(
+                    RichText::new("Colour theme:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                combo(
+                    ui,
+                    "dw_pref_hl_theme",
+                    &mut o.hl_theme,
+                    &["Dark (default)", "High contrast"],
+                    150.0,
+                );
             });
         });
     }
@@ -1041,8 +1328,18 @@ impl App {
             check(ui, &mut o.ui_tooltips, "Show tooltips");
             check(ui, &mut o.ui_remember_panels, "Remember panel positions");
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Interface scale:").size(11.0).color(theme::TEXT_DIM));
-                combo(ui, "dw_pref_scale", &mut o.ui_scale, &["100%", "125%", "150%"], 100.0);
+                ui.label(
+                    RichText::new("Interface scale:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                combo(
+                    ui,
+                    "dw_pref_scale",
+                    &mut o.ui_scale,
+                    &["100%", "125%", "150%"],
+                    100.0,
+                );
             });
         });
     }
@@ -1065,25 +1362,48 @@ impl App {
             check(ui, &mut o.lint_warnings_only, "Show warnings only");
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Profile:").size(11.0).color(theme::TEXT_DIM));
-                combo(ui, "dw_pref_lint_profile", &mut o.lint_profile, &["HTML5", "XHTML 1.0 Strict", "Accessibility"], 160.0);
+                combo(
+                    ui,
+                    "dw_pref_lint_profile",
+                    &mut o.lint_profile,
+                    &["HTML5", "XHTML 1.0 Strict", "Accessibility"],
+                    160.0,
+                );
             });
         });
         ui.add_space(10.0);
-        if ui.button(RichText::new("Validate Open Document Now").size(11.0)).clicked() {}
+        if ui
+            .button(RichText::new("Validate Open Document Now").size(11.0))
+            .clicked()
+        {}
     }
 
     fn pref_new_document(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "New Document");
         section(ui, "Default document:", |ui| {
-            combo(ui, "dw_pref_newdoc", &mut o.newdoc_kind, &["HTML page", "Stylesheet", "Script"], 150.0);
-            check(ui, &mut o.newdoc_starter, "Start from the current starter page");
+            combo(
+                ui,
+                "dw_pref_newdoc",
+                &mut o.newdoc_kind,
+                &["HTML page", "Stylesheet", "Script"],
+                150.0,
+            );
+            check(
+                ui,
+                &mut o.newdoc_starter,
+                "Start from the current starter page",
+            );
         });
     }
 
     fn pref_guides(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "New Feature Guides");
         ui.vertical(|ui| {
-            check(ui, &mut o.guides_at_startup, "Show feature guides at startup");
+            check(
+                ui,
+                &mut o.guides_at_startup,
+                "Show feature guides at startup",
+            );
         });
         ui.add_space(10.0);
         hint(ui, "Guides point at newly added panels and tools.");
@@ -1093,18 +1413,35 @@ impl App {
         page_title(ui, "PHP");
         section(ui, "PHP support:", |ui| {
             check(ui, &mut o.php_syntax, "Colour PHP blocks in the code view");
-            check(ui, &mut o.php_local_preview, "Render PHP tags as placeholders in Design view");
+            check(
+                ui,
+                &mut o.php_local_preview,
+                "Render PHP tags as placeholders in Design view",
+            );
         });
     }
 
     fn pref_rtp(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "Real-time Preview");
         section(ui, "Preview source:", |ui| {
-            if radio(ui, &mut o.rtp_mode, 0, "Built-in preview (no server needed)") {}
+            if radio(
+                ui,
+                &mut o.rtp_mode,
+                0,
+                "Built-in preview (no server needed)",
+            ) {}
             if radio(ui, &mut o.rtp_mode, 1, "Local testing server") {}
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Preview URL:").size(11.0).color(theme::TEXT_DIM));
-                ui.add(egui::TextEdit::singleline(&mut o.rtp_url).desired_width(240.0).font(FontId::monospace(10.5)));
+                ui.label(
+                    RichText::new("Preview URL:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut o.rtp_url)
+                        .desired_width(240.0)
+                        .font(FontId::monospace(10.5)),
+                );
             });
         });
     }
@@ -1113,9 +1450,17 @@ impl App {
         page_title(ui, "Site");
         section(ui, "On save:", |ui| {
             check(ui, &mut o.site_check_links, "Check links after saving");
-            check(ui, &mut o.site_confirm_delete, "Confirm before deleting site files");
+            check(
+                ui,
+                &mut o.site_confirm_delete,
+                "Confirm before deleting site files",
+            );
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Default site folder:").size(11.0).color(theme::TEXT_DIM));
+                ui.label(
+                    RichText::new("Default site folder:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
                 ui.add(egui::TextEdit::singleline(&mut o.site_default_folder).desired_width(190.0));
             });
         });
@@ -1124,8 +1469,16 @@ impl App {
     fn pref_sync(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "Sync Settings");
         section(ui, "Remote sync:", |ui| {
-            check(ui, &mut o.sync_on_save, "Sync to the server when a file is saved");
-            check(ui, &mut o.sync_compare, "Compare local and remote copies before syncing");
+            check(
+                ui,
+                &mut o.sync_on_save,
+                "Sync to the server when a file is saved",
+            );
+            check(
+                ui,
+                &mut o.sync_compare,
+                "Compare local and remote copies before syncing",
+            );
         });
     }
 
@@ -1135,8 +1488,16 @@ impl App {
             if radio(ui, &mut o.w3c_mode, 0, "Use the built-in validator") {}
             if radio(ui, &mut o.w3c_mode, 1, "Use the W3C online validator") {}
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Service URL:").size(11.0).color(theme::TEXT_DIM));
-                ui.add(egui::TextEdit::singleline(&mut o.w3c_url).desired_width(280.0).font(FontId::monospace(10.5)));
+                ui.label(
+                    RichText::new("Service URL:")
+                        .size(11.0)
+                        .color(theme::TEXT_DIM),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut o.w3c_url)
+                        .desired_width(280.0)
+                        .font(FontId::monospace(10.5)),
+                );
             });
         });
     }
@@ -1144,11 +1505,17 @@ impl App {
     fn pref_window_sizes(ui: &mut Ui, o: &mut PrefOptions) {
         page_title(ui, "Window Sizes");
         section(ui, "Panel widths:", |ui| {
-            for (i, label) in ["Left rail", "Files panel", "Right dock", "Bottom dock"].iter().enumerate() {
+            for (i, label) in ["Left rail", "Files panel", "Right dock", "Bottom dock"]
+                .iter()
+                .enumerate()
+            {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(*label).size(11.0).color(theme::TEXT_DIM));
                     let mut v = o.panel_sizes[i];
-                    if ui.add(egui::DragValue::new(&mut v).range(80.0..=720.0).speed(1.0)).changed() {
+                    if ui
+                        .add(egui::DragValue::new(&mut v).range(80.0..=720.0).speed(1.0))
+                        .changed()
+                    {
                         o.panel_sizes[i] = v;
                     }
                     ui.label(RichText::new("px").size(10.0).color(theme::TEXT_FAINT));
@@ -1160,4 +1527,3 @@ impl App {
         });
     }
 }
-

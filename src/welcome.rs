@@ -12,17 +12,15 @@ use eframe::egui::{
     ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
-use crate::{theme, App, Screen, Starter, WelcomeTab};
+use crate::{App, Screen, Starter, WelcomeTab, theme};
 
 const TEXT: Color32 = Color32::from_rgb(0xdc, 0xdc, 0xdc);
 const TEXT_SOFT: Color32 = Color32::from_rgb(0xa7, 0xa7, 0xa7);
 const TEXT_FAINT: Color32 = Color32::from_rgb(0x7c, 0x7c, 0x7c);
 const CARD: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
-const CARD_HOVER: Color32 = Color32::from_rgb(0x2d, 0x2d, 0x2d);
 const LINE: Color32 = Color32::from_rgb(0x38, 0x38, 0x38);
 const ACTIVE_ROW: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2c);
 const MAGENTA: Color32 = Color32::from_rgb(0xb4, 0x3a, 0x8c);
-const GREEN: Color32 = Color32::from_rgb(0x5f, 0xc0, 0x54);
 
 /// Column start positions for the Recent table, measured from the row's right
 /// edge. Wide panes keep the reference spacing; narrow panes squeeze the
@@ -30,7 +28,11 @@ const GREEN: Color32 = Color32::from_rgb(0x5f, 0xc0, 0x54);
 fn recent_columns(rect: Rect) -> (f32, f32, f32) {
     let w = rect.width();
     if w >= 820.0 {
-        (rect.right() - 556.0, rect.right() - 296.0, rect.right() - 157.0)
+        (
+            rect.right() - 556.0,
+            rect.right() - 296.0,
+            rect.right() - 157.0,
+        )
     } else {
         (
             rect.right() - (w * 0.46).max(150.0),
@@ -74,7 +76,36 @@ impl App {
     pub fn welcome_header(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
         let p = ui.painter().clone();
-        p.rect_filled(rect, 0, theme::WELCOME_BG);
+        theme::vgrad(
+            &p,
+            rect,
+            Color32::from_rgb(0x23, 0x25, 0x2a),
+            theme::WELCOME_BG,
+        );
+        p.line_segment(
+            [rect.left_bottom(), rect.right_bottom()],
+            Stroke::new(1.0, Color32::from_rgb(0x2c, 0x2f, 0x35)),
+        );
+        p.line_segment(
+            [
+                Pos2::new(rect.left(), rect.bottom() + 1.0),
+                Pos2::new(rect.right(), rect.bottom() + 1.0),
+            ],
+            Stroke::new(1.0, Color32::from_black_alpha(70)),
+        );
+        // A tight halo behind the brand mark. A wide, faint pool read as an
+        // empty card in the header, so it now hugs the badge instead.
+        let glow = Pos2::new(rect.left() + 30.0, rect.top() + 70.0);
+        p.circle_filled(
+            glow,
+            30.0,
+            Color32::from_rgba_unmultiplied(0x4b, 0x8f, 0xce, 6),
+        );
+        p.circle_filled(
+            glow,
+            22.0,
+            Color32::from_rgba_unmultiplied(0x63, 0xa6, 0x74, 7),
+        );
 
         let mark = Rect::from_min_size(
             Pos2::new(rect.left() + 12.0, rect.top() + 52.0),
@@ -98,9 +129,16 @@ impl App {
             p.rect_filled(srect, 3, Color32::from_gray(0x29));
         }
         let c = srect.center();
-        p.circle_stroke(Pos2::new(c.x - 1.5, c.y - 1.5), 6.0, Stroke::new(1.3, TEXT_SOFT));
+        p.circle_stroke(
+            Pos2::new(c.x - 1.5, c.y - 1.5),
+            6.0,
+            Stroke::new(1.3, TEXT_SOFT),
+        );
         p.line_segment(
-            [Pos2::new(c.x + 3.0, c.y + 3.0), Pos2::new(c.x + 8.0, c.y + 8.0)],
+            [
+                Pos2::new(c.x + 3.0, c.y + 3.0),
+                Pos2::new(c.x + 8.0, c.y + 8.0),
+            ],
             Stroke::new(1.3, TEXT_SOFT),
         );
         if sr.clicked() {
@@ -111,7 +149,23 @@ impl App {
 
     pub fn welcome_sidebar(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
-        ui.painter().rect_filled(rect, 0, theme::WELCOME_SIDE);
+        theme::vgrad(
+            ui.painter(),
+            rect,
+            Color32::from_rgb(0x1c, 0x1e, 0x22),
+            theme::WELCOME_SIDE,
+        );
+        ui.painter().line_segment(
+            [rect.right_top(), rect.right_bottom()],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(rect.right() + 1.0, rect.top()),
+                Pos2::new(rect.right() + 1.0, rect.bottom()),
+            ],
+            Stroke::new(1.0, Color32::from_black_alpha(80)),
+        );
 
         // Collapse handle at the top of the rail, as in the reference.
         ui.painter().text(
@@ -128,15 +182,34 @@ impl App {
         let mut go: Option<WelcomeTab> = None;
 
         let row = |ui: &mut Ui, y: &mut f32, label: &str, active: bool| -> Response {
-            let r = Rect::from_min_size(
-                Pos2::new(rect.left() + pad, *y),
-                Vec2::new(width, 30.0),
-            );
+            let r = Rect::from_min_size(Pos2::new(rect.left() + pad, *y), Vec2::new(width, 30.0));
             let resp = ui.interact(r, Id::new(("wc_side", label, *y as i32)), Sense::click());
             if active {
-                ui.painter().rect_filled(r, 4, ACTIVE_ROW);
+                theme::raised(
+                    ui.painter(),
+                    r,
+                    5,
+                    Color32::from_rgb(0x2a, 0x2d, 0x32),
+                    Color32::from_rgb(0x13, 0x15, 0x18),
+                    60,
+                );
+                ui.painter().rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(r.left(), r.top() + 6.0),
+                        Vec2::new(2.0, r.height() - 12.0),
+                    ),
+                    1,
+                    Color32::from_rgb(0x69, 0x74, 0x84),
+                );
             } else if resp.hovered() {
-                ui.painter().rect_filled(r, 4, Color32::from_gray(0x23));
+                theme::raised(
+                    ui.painter(),
+                    r,
+                    5,
+                    Color32::from_rgb(0x22, 0x24, 0x28),
+                    Color32::from_rgb(0x13, 0x15, 0x18),
+                    40,
+                );
             }
             ui.painter().text(
                 Pos2::new(r.left() + 11.0, r.center().y),
@@ -161,10 +234,23 @@ impl App {
             TEXT_FAINT,
         );
         y += 36.0;
-        if row(ui, &mut y, "Quick Start", self.welcome_tab == WelcomeTab::QuickStart).clicked() {
+        if row(
+            ui,
+            &mut y,
+            "Quick Start",
+            self.welcome_tab == WelcomeTab::QuickStart,
+        )
+        .clicked()
+        {
             go = Some(WelcomeTab::QuickStart);
         }
-        if row(ui, &mut y, "Starter Templates", self.welcome_tab == WelcomeTab::Templates).clicked()
+        if row(
+            ui,
+            &mut y,
+            "Starter Templates",
+            self.welcome_tab == WelcomeTab::Templates,
+        )
+        .clicked()
         {
             go = Some(WelcomeTab::Templates);
         }
@@ -174,17 +260,27 @@ impl App {
 
         y += 26.0;
         let pill = |ui: &mut Ui, y: &mut f32, label: &str| -> Response {
-            let r = Rect::from_min_size(
-                Pos2::new(rect.left() + pad, *y),
-                Vec2::new(101.0, 29.0),
-            );
+            let r = Rect::from_min_size(Pos2::new(rect.left() + pad, *y), Vec2::new(101.0, 29.0));
             let resp = ui.interact(r, Id::new(("wc_pill", label)), Sense::click());
             let border = if resp.hovered() {
-                Color32::from_gray(0xe4)
+                Color32::from_gray(0xf0)
             } else {
-                Color32::from_gray(0xb0)
+                Color32::from_gray(0xb8)
             };
-            ui.painter().rect_stroke(r, 15, Stroke::new(1.2, border), StrokeKind::Inside);
+            theme::raised(
+                ui.painter(),
+                r,
+                15,
+                if resp.hovered() {
+                    Color32::from_rgb(0x2c, 0x2f, 0x35)
+                } else {
+                    Color32::from_rgb(0x22, 0x24, 0x29)
+                },
+                Color32::from_rgb(0x12, 0x14, 0x17),
+                100,
+            );
+            ui.painter()
+                .rect_stroke(r, 15, Stroke::new(1.2, border), StrokeKind::Inside);
             ui.painter().text(
                 r.center(),
                 Align2::CENTER_CENTER,
@@ -248,138 +344,6 @@ impl App {
             });
     }
 
-    fn welcome_actions(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let gap = 12.0;
-        let card_w = ((width - gap * 3.0) / 4.0).max(130.0);
-        let mut clicked: Option<u8> = None;
-
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (i, (title, sub, kind)) in [
-                ("New site", "Pick a starter and a folder", 0u8),
-                ("Import site", "Bring in a folder from your computer", 1u8),
-                ("Open recent", "Resume a site already here", 2u8),
-                ("Build with AI", "Describe it — get a working site", 3u8),
-            ]
-            .iter()
-            .enumerate()
-            {
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(card_w, 66.0), Sense::click());
-                let bg = if resp.hovered() { CARD_HOVER } else { CARD };
-                ui.painter().rect_filled(r, 6, bg);
-                ui.painter().rect_stroke(
-                    r,
-                    6,
-                    Stroke::new(1.0, if resp.hovered() { Color32::from_gray(0x4a) } else { LINE }),
-                    StrokeKind::Inside,
-                );
-
-                let icon = Rect::from_center_size(
-                    Pos2::new(r.left() + 30.0, r.center().y),
-                    Vec2::splat(30.0),
-                );
-                ui.painter().rect_filled(icon, 5, Color32::from_rgb(0x30, 0x30, 0x30));
-                ui.painter().rect_stroke(
-                    icon,
-                    5,
-                    Stroke::new(1.0, Color32::from_rgb(0x48, 0x48, 0x48)),
-                    StrokeKind::Inside,
-                );
-                let c = icon.center();
-                match kind {
-                    0 => {
-                        let g = Stroke::new(1.3, Color32::from_rgb(0xc9, 0x8d, 0xcf));
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x - 5.0, c.y), Pos2::new(c.x + 5.0, c.y)],
-                            g,
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x, c.y - 5.0), Pos2::new(c.x, c.y + 5.0)],
-                            g,
-                        );
-                    }
-                    1 => {
-                        let g = Stroke::new(1.1, Color32::from_rgb(0xb7, 0x9a, 0xcf));
-                        let f = Rect::from_center_size(Pos2::new(c.x, c.y - 1.0), Vec2::new(13.0, 9.0));
-                        ui.painter().rect_stroke(f, 1, g, StrokeKind::Inside);
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x, c.y + 1.0), Pos2::new(c.x, c.y + 6.0)],
-                            g,
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x - 2.5, c.y + 3.5), Pos2::new(c.x, c.y + 6.0)],
-                            g,
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x + 2.5, c.y + 3.5), Pos2::new(c.x, c.y + 6.0)],
-                            g,
-                        );
-                    }
-                    3 => {
-                        let g = Stroke::new(1.2, Color32::from_rgb(0xd8, 0xa4, 0xe0));
-                        // Magic wand: diagonal shaft + sparkle cross.
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x - 5.0, c.y + 5.0), Pos2::new(c.x + 3.5, c.y - 3.5)],
-                            g,
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x + 2.0, c.y - 6.5), Pos2::new(c.x + 6.0, c.y - 2.5)],
-                            g,
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x + 4.0, c.y - 6.0), Pos2::new(c.x + 4.0, c.y - 3.0)],
-                            Stroke::new(1.1, Color32::from_rgb(0xf0, 0xd2, 0xf5)),
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x + 2.5, c.y - 4.5), Pos2::new(c.x + 5.5, c.y - 4.5)],
-                            Stroke::new(1.1, Color32::from_rgb(0xf0, 0xd2, 0xf5)),
-                        );
-                    }
-                    _ => {
-                        let g = Stroke::new(1.1, Color32::from_rgb(0x9a, 0xb9, 0xd4));
-                        ui.painter().circle_stroke(Pos2::new(c.x, c.y + 0.5), 5.5, g);
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x, c.y + 0.5), Pos2::new(c.x, c.y - 3.0)],
-                            g,
-                        );
-                        ui.painter().line_segment(
-                            [Pos2::new(c.x, c.y + 0.5), Pos2::new(c.x + 3.0, c.y + 2.0)],
-                            g,
-                        );
-                    }
-                }
-
-                ui.painter().text(
-                    Pos2::new(r.left() + 52.0, r.top() + 20.0),
-                    Align2::LEFT_CENTER,
-                    *title,
-                    FontId::proportional(12.0),
-                    TEXT,
-                );
-                ui.painter().text(
-                    Pos2::new(r.left() + 52.0, r.top() + 39.0),
-                    Align2::LEFT_CENTER,
-                    *sub,
-                    FontId::proportional(9.5),
-                    TEXT_FAINT,
-                );
-                if resp.clicked() {
-                    clicked = Some(*kind);
-                }
-                let _ = i;
-            }
-        });
-
-        match clicked {
-            Some(0) => self.show_new_site = true,
-            Some(1) => self.open_import_dialog(),
-            Some(2) => self.welcome_tab = WelcomeTab::Recent,
-            Some(3) => self.dialog = crate::Dialog::AiAssistant,
-            _ => {}
-        }
-    }
-
     fn welcome_quickstart(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         let gap = 32.0;
@@ -409,12 +373,18 @@ impl App {
                 for (i, label) in labels.iter().enumerate().take(end).skip(start) {
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(tw, row_h), Sense::click());
                     let tile = Rect::from_min_size(r.min, Vec2::splat(tw));
-                    let bg = if resp.hovered() {
-                        Color32::from_gray(0x2e)
-                    } else {
-                        Color32::from_gray(0x26)
-                    };
-                    ui.painter().rect_filled(tile, 0, bg);
+                    theme::raised(
+                        ui.painter(),
+                        tile,
+                        5,
+                        if resp.hovered() {
+                            Color32::from_rgb(0x32, 0x35, 0x3b)
+                        } else {
+                            Color32::from_rgb(0x27, 0x29, 0x2e)
+                        },
+                        Color32::from_rgb(0x15, 0x17, 0x1a),
+                        if resp.hovered() { 110 } else { 55 },
+                    );
                     quickstart_icon(ui.painter(), tile, i);
                     ui.painter().text(
                         Pos2::new(tile.left(), tile.bottom() + 17.0),
@@ -499,7 +469,9 @@ impl App {
         self.screen = Screen::Editor;
         self.toast(format!(
             "Created {}",
-            path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+            path.file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default()
         ));
     }
 
@@ -518,7 +490,10 @@ impl App {
                 let resp = ui.add(edit);
                 let r = resp.rect;
                 ui.painter().line_segment(
-                    [Pos2::new(r.left(), r.bottom() + 1.0), Pos2::new(r.right(), r.bottom() + 1.0)],
+                    [
+                        Pos2::new(r.left(), r.bottom() + 1.0),
+                        Pos2::new(r.right(), r.bottom() + 1.0),
+                    ],
                     Stroke::new(1.0, Color32::from_gray(0x55)),
                 );
                 ui.add_space(6.0);
@@ -561,11 +536,7 @@ impl App {
                     TEXT_FAINT,
                 );
                 let cols = recent_columns(head);
-                for (label, x) in [
-                    ("LAST OPENED", cols.0),
-                    ("SIZE", cols.1),
-                    ("KIND", cols.2),
-                ] {
+                for (label, x) in [("LAST OPENED", cols.0), ("SIZE", cols.1), ("KIND", cols.2)] {
                     p.text(
                         Pos2::new(x, head.center().y),
                         Align2::LEFT_CENTER,
@@ -589,11 +560,7 @@ impl App {
                     Pos2::new(ax + 3.0, ay - 2.5),
                     Pos2::new(ax + 6.0, ay + 2.5),
                 ];
-                p.add(egui::Shape::convex_polygon(
-                    caret,
-                    TEXT_FAINT,
-                    Stroke::NONE,
-                ));
+                p.add(egui::Shape::convex_polygon(caret, TEXT_FAINT, Stroke::NONE));
                 p.line_segment(
                     [head.left_bottom(), head.right_bottom()],
                     Stroke::new(1.0, LINE),
@@ -612,11 +579,25 @@ impl App {
                 for row in rows.iter() {
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 50.0), Sense::click());
                     if resp.hovered() {
-                        p.rect_filled(r, 2, Color32::from_rgb(0x27, 0x27, 0x27));
+                        theme::raised(
+                            &p,
+                            r.shrink2(Vec2::new(0.0, 2.0)),
+                            4,
+                            Color32::from_rgb(0x28, 0x2b, 0x30),
+                            Color32::from_rgb(0x15, 0x17, 0x1a),
+                            70,
+                        );
                     }
                     p.line_segment(
                         [r.left_bottom(), r.right_bottom()],
-                        Stroke::new(1.0, Color32::from_rgb(0x2d, 0x2d, 0x2d)),
+                        Stroke::new(1.0, Color32::from_rgb(0x2b, 0x2e, 0x34)),
+                    );
+                    p.line_segment(
+                        [
+                            Pos2::new(r.left(), r.bottom() + 1.0),
+                            Pos2::new(r.right(), r.bottom() + 1.0),
+                        ],
+                        Stroke::new(1.0, Color32::from_black_alpha(45)),
                     );
                     let cols = recent_columns(r);
                     let name_max = (cols.0 - r.left() - 30.0).max(48.0);
@@ -721,13 +702,23 @@ impl App {
 
         let width = ui.available_width();
         let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 58.0), Sense::click());
-        ui.painter().rect_filled(r, 5, CARD);
-        ui.painter()
-            .rect_stroke(r, 5, Stroke::new(1.0, LINE), StrokeKind::Inside);
+        theme::raised(ui.painter(), r, 5, CARD, LINE, 70);
+        if resp.hovered() {
+            ui.painter().rect_stroke(
+                r,
+                5,
+                Stroke::new(1.0, Color32::from_rgb(0x59, 0x5e, 0x67)),
+                StrokeKind::Inside,
+            );
+        }
         let c = Pos2::new(r.left() + 28.0, r.center().y);
         let folder = Rect::from_center_size(c, Vec2::new(20.0, 14.0));
-        ui.painter()
-            .rect_stroke(folder, 2, Stroke::new(1.0, Color32::from_rgb(0xc9, 0xa2, 0x6a)), StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            folder,
+            2,
+            Stroke::new(1.0, Color32::from_rgb(0xc9, 0xa2, 0x6a)),
+            StrokeKind::Inside,
+        );
         ui.painter().text(
             Pos2::new(r.left() + 52.0, r.top() + 20.0),
             Align2::LEFT_CENTER,
@@ -793,12 +784,18 @@ impl App {
                 for (i, name) in names.iter().enumerate().take(end).skip(start) {
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(tw, row_h), Sense::click());
                     let tile = Rect::from_min_size(r.min, Vec2::splat(tw));
-                    let bg = if resp.hovered() {
-                        Color32::from_gray(0x31)
-                    } else {
-                        Color32::from_gray(0x27)
-                    };
-                    ui.painter().rect_filled(tile, 0, bg);
+                    theme::raised(
+                        ui.painter(),
+                        tile,
+                        5,
+                        if resp.hovered() {
+                            Color32::from_rgb(0x35, 0x38, 0x3e)
+                        } else {
+                            Color32::from_rgb(0x28, 0x2a, 0x2f)
+                        },
+                        Color32::from_rgb(0x15, 0x17, 0x1a),
+                        if resp.hovered() { 110 } else { 55 },
+                    );
                     template_thumb(ui.painter(), tile.shrink(tw * 0.07), i);
                     ui.painter().text(
                         Pos2::new(tile.left(), tile.bottom() + 17.0),
@@ -829,8 +826,14 @@ impl App {
     fn welcome_tip(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         let (r, _) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::hover());
-        ui.painter()
-            .rect_stroke(r, 3, Stroke::new(1.0, Color32::from_rgb(0x31, 0x31, 0x31)), StrokeKind::Inside);
+        theme::raised(
+            ui.painter(),
+            r,
+            4,
+            Color32::from_rgb(0x20, 0x22, 0x26),
+            Color32::from_rgb(0x2e, 0x31, 0x37),
+            30,
+        );
         ui.painter().text(
             Pos2::new(r.left() + 13.0, r.center().y),
             Align2::LEFT_CENTER,
@@ -854,21 +857,40 @@ impl App {
         let p = ui.painter().clone();
         // The dock starts below the empty document-toolbar band, exactly as
         // the reference window leaves that strip above its panel tabs.
-        p.rect_filled(full, 0, theme::CHROME);
-        let rect = Rect::from_min_max(
-            Pos2::new(full.left(), full.top() + 40.0),
-            full.max,
+        theme::vgrad(
+            &p,
+            full,
+            Color32::from_rgb(0x33, 0x35, 0x3a),
+            theme::CHROME_DARK,
         );
-        p.rect_filled(rect, 0, theme::WELCOME_PANEL);
+        let rect = Rect::from_min_max(Pos2::new(full.left(), full.top() + 40.0), full.max);
+        theme::vgrad(
+            &p,
+            rect,
+            Color32::from_rgb(0x24, 0x26, 0x2b),
+            theme::WELCOME_PANEL,
+        );
         p.line_segment(
             [rect.left_top(), rect.left_bottom()],
             Stroke::new(1.0, theme::BORDER),
+        );
+        p.line_segment(
+            [
+                Pos2::new(rect.left() + 1.0, rect.top()),
+                Pos2::new(rect.left() + 1.0, rect.bottom()),
+            ],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
         );
 
         // Panel tabs along the top; the four entries mirror the reference
         // workspace, with the CSS Designer open by default.
         let tab_row = Rect::from_min_size(rect.left_top(), Vec2::new(rect.width(), 30.0));
-        p.rect_filled(tab_row, 0, Color32::from_gray(0x25));
+        theme::vgrad(
+            &p,
+            tab_row,
+            Color32::from_rgb(0x27, 0x29, 0x2e),
+            Color32::from_rgb(0x1f, 0x21, 0x25),
+        );
         p.line_segment(
             [tab_row.left_bottom(), tab_row.right_bottom()],
             Stroke::new(1.0, theme::BORDER),
@@ -884,13 +906,26 @@ impl App {
             let active = self.welcome_top_tab == i as u8;
             let resp = ui.interact(r, Id::new(("dw_welcome_tab", i)), Sense::click());
             if active {
-                p.rect_filled(r, 0, Color32::from_gray(0x30));
+                theme::vgrad(
+                    &p,
+                    r,
+                    Color32::from_rgb(0x3b, 0x3e, 0x45),
+                    Color32::from_rgb(0x2e, 0x31, 0x37),
+                );
                 p.line_segment(
                     [
                         Pos2::new(r.left() + 4.0, r.top() + 1.0),
                         Pos2::new(r.right() - 4.0, r.top() + 1.0),
                     ],
-                    Stroke::new(1.0, Color32::from_gray(0x55)),
+                    Stroke::new(1.0, Color32::from_rgb(0x66, 0x6d, 0x78)),
+                );
+                p.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(r.left() + 6.0, r.bottom() - 2.0),
+                        Vec2::new(r.width() - 12.0, 2.0),
+                    ),
+                    0,
+                    theme::ACCENT,
                 );
             }
             p.text(
@@ -926,7 +961,16 @@ impl App {
         if self.welcome_top_tab == 0 {
             // Tool row: site picker and its define-servers button.
             let tools = Rect::from_min_size(tab_row.left_bottom(), Vec2::new(rect.width(), 32.0));
-            p.rect_filled(tools, 0, Color32::from_gray(0x27));
+            theme::vgrad(
+                &p,
+                tools,
+                Color32::from_rgb(0x2d, 0x30, 0x35),
+                Color32::from_rgb(0x25, 0x27, 0x2c),
+            );
+            p.line_segment(
+                [tools.left_top(), tools.right_top()],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
+            );
             p.line_segment(
                 [tools.left_bottom(), tools.right_bottom()],
                 Stroke::new(1.0, theme::BORDER),
@@ -947,16 +991,29 @@ impl App {
                 Pos2::new(tools.right() - 92.0, tools.top() + 7.0),
                 Vec2::new(84.0, 18.0),
             );
-            let servers_resp = ui.interact(servers, Id::new("dw_welcome_define_servers"), Sense::click());
+            let servers_resp = ui.interact(
+                servers,
+                Id::new("dw_welcome_define_servers"),
+                Sense::click(),
+            );
+            theme::raised(
+                &p,
+                servers,
+                9,
+                if servers_resp.hovered() {
+                    Color32::from_rgb(0x36, 0x3a, 0x40)
+                } else {
+                    Color32::from_rgb(0x2a, 0x2d, 0x32)
+                },
+                Color32::from_rgb(0x16, 0x18, 0x1b),
+                50,
+            );
             p.rect_stroke(
                 servers,
                 9,
-                Stroke::new(1.0, Color32::from_gray(0x50)),
+                Stroke::new(1.0, Color32::from_rgb(0x4b, 0x51, 0x5a)),
                 StrokeKind::Inside,
             );
-            if servers_resp.hovered() {
-                p.rect_filled(servers, 9, Color32::from_gray(0x2e));
-            }
             p.text(
                 servers.center(),
                 Align2::CENTER_CENTER,
@@ -973,8 +1030,8 @@ impl App {
             p.text(
                 Pos2::new(rect.left() + 11.0, local_y),
                 Align2::LEFT_TOP,
-                "LOCAL FILES",
-                FontId::proportional(8.5),
+                "Local Files",
+                FontId::proportional(9.5),
                 TEXT_FAINT,
             );
 
@@ -982,7 +1039,11 @@ impl App {
                 Pos2::new(rect.left(), local_y + 16.0),
                 Pos2::new(rect.right(), bottom_top),
             );
-            p.rect_filled(tree_rect, 0, Color32::from_gray(0x25));
+            theme::sunken(&p, tree_rect, 0, Color32::from_rgb(0x22, 0x24, 0x28));
+            p.line_segment(
+                [tree_rect.left_top(), tree_rect.right_top()],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)),
+            );
 
             let mut open: Option<PathBuf> = None;
             let mut child = ui.new_child(
@@ -994,10 +1055,8 @@ impl App {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(&mut child, |ui| {
-                    let (r, resp) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), 22.0),
-                        Sense::click(),
-                    );
+                    let (r, resp) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
                     ui.painter().text(
                         Pos2::new(r.left() + 8.0, r.center().y),
                         Align2::LEFT_CENTER,
@@ -1031,7 +1090,15 @@ impl App {
                             Sense::click(),
                         );
                         if resp.hovered() {
-                            ui.painter().rect_filled(r, 0, Color32::from_gray(0x2d));
+                            ui.painter()
+                                .rect_filled(r, 2, Color32::from_rgb(0x35, 0x39, 0x40));
+                            ui.painter().line_segment(
+                                [r.left_top(), r.right_top()],
+                                Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                                ),
+                            );
                         }
                         let indent = 12.0 + (f.depth.saturating_sub(1) as f32) * 12.0;
                         let col = if f.dir {
@@ -1048,14 +1115,23 @@ impl App {
                                 Pos2::new(r.left() + indent + 5.0, r.center().y),
                                 Vec2::new(10.0, 8.0),
                             );
-                            ui.painter().rect_stroke(boxr, 1, Stroke::new(1.0, col), StrokeKind::Inside);
+                            ui.painter().rect_stroke(
+                                boxr,
+                                1,
+                                Stroke::new(1.0, col),
+                                StrokeKind::Inside,
+                            );
                         } else {
                             let doc = Rect::from_center_size(
                                 Pos2::new(r.left() + indent + 5.0, r.center().y),
                                 Vec2::new(7.0, 9.0),
                             );
-                            ui.painter()
-                                .rect_stroke(doc, 1, Stroke::new(1.0, col), StrokeKind::Inside);
+                            ui.painter().rect_stroke(
+                                doc,
+                                1,
+                                Stroke::new(1.0, col),
+                                StrokeKind::Inside,
+                            );
                         }
                         ui.painter().text(
                             Pos2::new(r.left() + indent + 16.0, r.center().y),
@@ -1073,14 +1149,25 @@ impl App {
                 self.open_document_in_site(path);
             }
         } else {
-            let area = Rect::from_min_max(tab_row.left_bottom(), Pos2::new(rect.right(), bottom_top));
+            let area =
+                Rect::from_min_max(tab_row.left_bottom(), Pos2::new(rect.right(), bottom_top));
             match self.welcome_top_tab {
                 1 => {
-                    p.rect_filled(area, 0, Color32::from_gray(0x25));
+                    theme::vgrad(
+                        &p,
+                        area,
+                        Color32::from_rgb(0x28, 0x2a, 0x2f),
+                        Color32::from_rgb(0x21, 0x23, 0x27),
+                    );
                     self.welcome_libraries_tab(ui, area);
                 }
                 2 => {
-                    p.rect_filled(area, 0, Color32::from_gray(0x25));
+                    theme::vgrad(
+                        &p,
+                        area,
+                        Color32::from_rgb(0x28, 0x2a, 0x2f),
+                        Color32::from_rgb(0x21, 0x23, 0x27),
+                    );
                     self.welcome_insert_tab(ui, area);
                 }
                 _ => self.welcome_css_designer(ui, area),
@@ -1123,13 +1210,24 @@ impl App {
         );
         child.add_space(6.0);
         if images.is_empty() {
-            child.label(RichText::new("No images in this site yet.").size(9.0).color(TEXT_FAINT));
+            child.label(
+                RichText::new("No images in this site yet.")
+                    .size(9.0)
+                    .color(TEXT_FAINT),
+            );
             return;
         }
-        child.label(RichText::new("IMAGES IN THIS SITE").size(8.5).color(TEXT_FAINT));
+        child.label(
+            RichText::new("Images in this site")
+                .size(9.0)
+                .color(TEXT_FAINT),
+        );
         child.add_space(2.0);
         for name in images.into_iter().take(14) {
-            if child.button(RichText::new(name).monospace().size(9.5)).clicked() {
+            if child
+                .button(RichText::new(name).monospace().size(9.5))
+                .clicked()
+            {
                 self.insert_snippet("Image");
                 self.screen = Screen::Editor;
             }
@@ -1149,17 +1247,30 @@ impl App {
             .spacing([4.0, 4.0])
             .show(&mut child, |ui| {
                 for label in [
-                    "Div", "Heading", "Paragraph", "Image", "Link", "List",
-                    "Table", "Comment", "Section",
+                    "Div",
+                    "Heading",
+                    "Paragraph",
+                    "Image",
+                    "Link",
+                    "List",
+                    "Table",
+                    "Comment",
+                    "Section",
                 ] {
-                    if ui.button(RichText::new(label).size(10.0).strong()).clicked() {
+                    if ui
+                        .button(RichText::new(label).size(10.0).strong())
+                        .clicked()
+                    {
                         self.insert_snippet(label);
                         self.screen = Screen::Editor;
                     }
                 }
             });
         child.add_space(4.0);
-        if child.button(RichText::new("AP Div").size(10.0).strong()).clicked() {
+        if child
+            .button(RichText::new("AP Div").size(10.0).strong())
+            .clicked()
+        {
             self.new_ap_div();
             self.screen = Screen::Editor;
         }
@@ -1167,7 +1278,12 @@ impl App {
 
     fn welcome_css_designer(&mut self, ui: &mut Ui, area: Rect) {
         let p = ui.painter().clone();
-        p.rect_filled(area, 0, Color32::from_gray(0x25));
+        theme::vgrad(
+            &p,
+            area,
+            Color32::from_rgb(0x28, 0x2a, 0x2f),
+            Color32::from_rgb(0x21, 0x23, 0x27),
+        );
 
         // All / Current scope switch.
         let sub = Rect::from_min_size(area.left_top(), Vec2::new(area.width(), 24.0));
@@ -1309,13 +1425,22 @@ impl App {
 
     fn welcome_bottom_panel(&mut self, ui: &mut Ui, area: Rect) {
         let p = ui.painter().clone();
-        p.rect_filled(area, 0, Color32::from_gray(0x24));
+        p.rect_filled(area, 0, Color32::from_rgb(0x22, 0x24, 0x28));
         p.line_segment(
             [area.left_top(), area.right_top()],
             Stroke::new(1.0, theme::BORDER),
         );
+        p.line_segment(
+            [area.left_top(), area.right_top()],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
+        );
         let tabs = Rect::from_min_size(area.left_top(), Vec2::new(area.width(), 26.0));
-        p.rect_filled(tabs, 0, Color32::from_gray(0x26));
+        theme::vgrad(
+            &p,
+            tabs,
+            Color32::from_rgb(0x28, 0x2a, 0x2f),
+            Color32::from_rgb(0x1f, 0x21, 0x25),
+        );
         p.line_segment(
             [tabs.left_bottom(), tabs.right_bottom()],
             Stroke::new(1.0, theme::BORDER),
@@ -1330,13 +1455,25 @@ impl App {
             let active = self.welcome_bottom_tab == i as u8;
             let resp = ui.interact(r, Id::new(("dw_welcome_btab", i)), Sense::click());
             if active {
-                p.rect_filled(r, 0, Color32::from_gray(0x31));
+                theme::vgrad(
+                    &p,
+                    r,
+                    Color32::from_rgb(0x3a, 0x3d, 0x44),
+                    Color32::from_rgb(0x2d, 0x30, 0x36),
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(r.left() + 3.0, r.top() + 1.0),
+                        Pos2::new(r.right() - 3.0, r.top() + 1.0),
+                    ],
+                    Stroke::new(1.0, Color32::from_rgb(0x64, 0x6a, 0x75)),
+                );
                 p.line_segment(
                     [
                         Pos2::new(r.left() + 3.0, r.bottom() - 1.0),
                         Pos2::new(r.right() - 3.0, r.bottom() - 1.0),
                     ],
-                    Stroke::new(1.0, Color32::from_gray(0x55)),
+                    Stroke::new(1.0, theme::ACCENT),
                 );
             }
             p.text(
@@ -1376,13 +1513,26 @@ impl App {
 
     fn welcome_library_tab(&mut self, ui: &mut Ui, body: Rect) {
         let p = ui.painter().clone();
-        p.rect_filled(body, 0, Color32::from_gray(0x25));
+        theme::vgrad(
+            &p,
+            body,
+            Color32::from_rgb(0x28, 0x2a, 0x2f),
+            Color32::from_rgb(0x21, 0x23, 0x27),
+        );
 
         let strip_w = 28.0;
         let strip = Rect::from_min_size(body.min, Vec2::new(strip_w, body.height()));
-        p.rect_filled(strip, 0, Color32::from_gray(0x22));
+        theme::vgrad(
+            &p,
+            strip,
+            Color32::from_rgb(0x26, 0x28, 0x2d),
+            Color32::from_rgb(0x1e, 0x20, 0x24),
+        );
         p.line_segment(
-            [Pos2::new(strip.right(), strip.top()), Pos2::new(strip.right(), strip.bottom())],
+            [
+                Pos2::new(strip.right(), strip.top()),
+                Pos2::new(strip.right(), strip.bottom()),
+            ],
             Stroke::new(1.0, Color32::from_gray(0x30)),
         );
         for i in 0..7 {
@@ -1485,7 +1635,12 @@ impl App {
         // No document is open on the home screen, so the inspector shows its
         // idle explanation rather than the last page's tree.
         let p = ui.painter().clone();
-        p.rect_filled(body, 0, Color32::from_gray(0x25));
+        theme::vgrad(
+            &p,
+            body,
+            Color32::from_rgb(0x28, 0x2a, 0x2f),
+            Color32::from_rgb(0x21, 0x23, 0x27),
+        );
         p.text(
             Pos2::new(body.center().x, body.center().y - 16.0),
             Align2::CENTER_CENTER,
@@ -1502,7 +1657,16 @@ impl App {
             .num_columns(4)
             .spacing([4.0, 3.0])
             .show(&mut child, |ui| {
-                for label in ["Div", "Heading", "Paragraph", "Image", "Link", "List", "Table", "Comment"] {
+                for label in [
+                    "Div",
+                    "Heading",
+                    "Paragraph",
+                    "Image",
+                    "Link",
+                    "List",
+                    "Table",
+                    "Comment",
+                ] {
                     if ui.button(RichText::new(label).size(9.0)).clicked() {
                         self.insert_snippet(label);
                         self.screen = Screen::Editor;
@@ -1527,9 +1691,11 @@ impl App {
             .show(ctx, |ui| {
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new("Give the site a name, choose a starter, then pick where it lives.")
-                        .size(11.0)
-                        .color(TEXT_SOFT),
+                    RichText::new(
+                        "Give the site a name, choose a starter, then pick where it lives.",
+                    )
+                    .size(11.0)
+                    .color(TEXT_SOFT),
                 );
                 ui.add_space(12.0);
 
@@ -1611,16 +1777,25 @@ fn quickstart_icon(p: &egui::Painter, tile: Rect, kind: usize) {
         let f = Rect::from_center_size(c, Vec2::new(76.0, 58.0));
         p.rect_stroke(f, 0.0, line, StrokeKind::Inside);
         p.line_segment(
-            [Pos2::new(f.left(), f.top() + 14.0), Pos2::new(f.right(), f.top() + 14.0)],
+            [
+                Pos2::new(f.left(), f.top() + 14.0),
+                Pos2::new(f.right(), f.top() + 14.0),
+            ],
             line,
         );
         p.rect_filled(
-            Rect::from_min_size(Pos2::new(f.left() + 8.0, f.top() + 21.0), Vec2::new(26.0, 4.0)),
+            Rect::from_min_size(
+                Pos2::new(f.left() + 8.0, f.top() + 21.0),
+                Vec2::new(26.0, 4.0),
+            ),
             0,
             ink,
         );
         p.rect_stroke(
-            Rect::from_min_size(Pos2::new(f.left() + 8.0, f.top() + 31.0), Vec2::new(60.0, 16.0)),
+            Rect::from_min_size(
+                Pos2::new(f.left() + 8.0, f.top() + 31.0),
+                Vec2::new(60.0, 16.0),
+            ),
             0,
             faint,
             StrokeKind::Inside,
@@ -1653,7 +1828,10 @@ fn quickstart_icon(p: &egui::Painter, tile: Rect, kind: usize) {
                 line,
             );
             p.rect_stroke(
-                Rect::from_min_size(Pos2::new(c.x + dx - 15.0, stem + 12.0), Vec2::new(30.0, 15.0)),
+                Rect::from_min_size(
+                    Pos2::new(c.x + dx - 15.0, stem + 12.0),
+                    Vec2::new(30.0, 15.0),
+                ),
                 0.0,
                 line,
                 StrokeKind::Inside,
@@ -1666,17 +1844,19 @@ fn quickstart_icon(p: &egui::Painter, tile: Rect, kind: usize) {
         // SVG: bezier nodes joined by a curve.
         let a = Pos2::new(c.x - 34.0, c.y - 22.0);
         let b = Pos2::new(c.x + 30.0, c.y + 18.0);
-        p.add(egui::Shape::CubicBezier(egui::epaint::CubicBezierShape::from_points_stroke(
-            [
-                a,
-                Pos2::new(c.x - 6.0, c.y - 50.0),
-                Pos2::new(c.x + 4.0, c.y + 44.0),
-                b,
-            ],
-            false,
-            Color32::TRANSPARENT,
-            line,
-        )));
+        p.add(egui::Shape::CubicBezier(
+            egui::epaint::CubicBezierShape::from_points_stroke(
+                [
+                    a,
+                    Pos2::new(c.x - 6.0, c.y - 50.0),
+                    Pos2::new(c.x + 4.0, c.y + 44.0),
+                    b,
+                ],
+                false,
+                Color32::TRANSPARENT,
+                line,
+            ),
+        ));
         p.rect_stroke(
             Rect::from_center_size(a, Vec2::splat(11.0)),
             1.0,
@@ -1773,13 +1953,19 @@ fn template_thumb(p: &egui::Painter, r: Rect, i: usize) {
 
     let mut y = page.top() + ch * 0.16;
     p.rect_filled(
-        Rect::from_min_size(Pos2::new(page.left() + cw * 0.12, y), Vec2::new(cw * 0.55, 3.0)),
+        Rect::from_min_size(
+            Pos2::new(page.left() + cw * 0.12, y),
+            Vec2::new(cw * 0.55, 3.0),
+        ),
         0,
         g(0x70),
     );
     y += 7.0;
     p.rect_filled(
-        Rect::from_min_size(Pos2::new(page.left() + cw * 0.12, y), Vec2::new(cw * 0.72, 2.0)),
+        Rect::from_min_size(
+            Pos2::new(page.left() + cw * 0.12, y),
+            Vec2::new(cw * 0.72, 2.0),
+        ),
         0,
         g(0xa8),
     );
@@ -1803,7 +1989,10 @@ fn template_thumb(p: &egui::Painter, r: Rect, i: usize) {
         }
         1 => {
             p.rect_filled(
-                Rect::from_min_size(Pos2::new(page.left() + cw * 0.10, y), Vec2::new(cw * 0.8, ch * 0.22)),
+                Rect::from_min_size(
+                    Pos2::new(page.left() + cw * 0.10, y),
+                    Vec2::new(cw * 0.8, ch * 0.22),
+                ),
                 0,
                 g(0xbf),
             );
@@ -1835,7 +2024,10 @@ fn template_thumb(p: &egui::Painter, r: Rect, i: usize) {
                 g(0xac),
             );
             p.rect_filled(
-                Rect::from_min_size(Pos2::new(cx - cw * 0.12, y + 16.0), Vec2::new(cw * 0.24, 8.0)),
+                Rect::from_min_size(
+                    Pos2::new(cx - cw * 0.12, y + 16.0),
+                    Vec2::new(cw * 0.24, 8.0),
+                ),
                 0,
                 accent,
             );
@@ -1881,10 +2073,19 @@ fn template_thumb(p: &egui::Painter, r: Rect, i: usize) {
 /// One accordion heading in the CSS Designer: a dim plus/minus pair and the
 /// section name, separated from the block below by a hairline.
 fn css_section_header(p: &egui::Painter, r: Rect, title: &str) {
-    p.rect_filled(r, 0, Color32::from_gray(0x28));
+    theme::vgrad(
+        p,
+        r,
+        Color32::from_rgb(0x2e, 0x31, 0x37),
+        Color32::from_rgb(0x25, 0x27, 0x2c),
+    );
+    p.line_segment(
+        [r.left_top(), r.right_top()],
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
+    );
     p.line_segment(
         [r.left_bottom(), r.right_bottom()],
-        Stroke::new(1.0, Color32::from_gray(0x34)),
+        Stroke::new(1.0, Color32::from_rgb(0x18, 0x1a, 0x1d)),
     );
     p.text(
         Pos2::new(r.left() + 18.0, r.center().y),
@@ -1916,7 +2117,11 @@ fn library_icon(p: &egui::Painter, c: Pos2, kind: usize) {
         0 => {
             let r = Rect::from_center_size(c, Vec2::new(12.0, 10.0));
             p.rect_stroke(r, 1.0, s, StrokeKind::Inside);
-            p.circle_filled(Pos2::new(r.left() + 3.5, r.top() + 3.0), 1.2, Color32::from_gray(0x9a));
+            p.circle_filled(
+                Pos2::new(r.left() + 3.5, r.top() + 3.0),
+                1.2,
+                Color32::from_gray(0x9a),
+            );
             p.line_segment(
                 [
                     Pos2::new(r.left() + 1.5, r.bottom() - 1.5),
@@ -1951,14 +2156,20 @@ fn library_icon(p: &egui::Painter, c: Pos2, kind: usize) {
             p.rect_stroke(r, 1.0, s, StrokeKind::Inside);
             for i in 1..4 {
                 let y = r.top() + i as f32 * 2.8;
-                p.line_segment([Pos2::new(r.left() + 2.0, y), Pos2::new(r.right() - 2.0, y)], s);
+                p.line_segment(
+                    [Pos2::new(r.left() + 2.0, y), Pos2::new(r.right() - 2.0, y)],
+                    s,
+                );
             }
         }
         4 => {
             let r = Rect::from_center_size(c, Vec2::new(13.0, 9.0));
             p.rect_stroke(r, 1.0, s, StrokeKind::Inside);
             p.line_segment(
-                [Pos2::new(r.left() + 3.0, r.top() - 2.0), Pos2::new(r.left() + 7.0, r.top() - 2.0)],
+                [
+                    Pos2::new(r.left() + 3.0, r.top() - 2.0),
+                    Pos2::new(r.left() + 7.0, r.top() - 2.0),
+                ],
                 s,
             );
         }
@@ -1967,14 +2178,20 @@ fn library_icon(p: &egui::Painter, c: Pos2, kind: usize) {
             p.rect_stroke(r, 1.0, s, StrokeKind::Inside);
             for i in 0..3 {
                 let y = r.top() + 3.0 + i as f32 * 3.0;
-                p.line_segment([Pos2::new(r.left() + 1.0, y), Pos2::new(r.right() - 1.0, y)], s);
+                p.line_segment(
+                    [Pos2::new(r.left() + 1.0, y), Pos2::new(r.right() - 1.0, y)],
+                    s,
+                );
             }
         }
         _ => {
             let r = Rect::from_center_size(c, Vec2::new(11.0, 11.0));
             p.rect_stroke(r, 1.0, s, StrokeKind::Inside);
             p.line_segment(
-                [Pos2::new(r.left() + 3.0, r.top()), Pos2::new(r.left() + 3.0, r.bottom())],
+                [
+                    Pos2::new(r.left() + 3.0, r.top()),
+                    Pos2::new(r.left() + 3.0, r.bottom()),
+                ],
                 s,
             );
         }
@@ -1988,23 +2205,23 @@ fn library_tool_icon(p: &egui::Painter, c: Pos2, kind: &str) {
         "refresh" => {
             p.circle_stroke(c, 4.5, s);
             p.line_segment(
-                [Pos2::new(c.x + 3.0, c.y - 4.0), Pos2::new(c.x + 5.0, c.y - 4.0)],
+                [
+                    Pos2::new(c.x + 3.0, c.y - 4.0),
+                    Pos2::new(c.x + 5.0, c.y - 4.0),
+                ],
                 s,
             );
             p.line_segment(
-                [Pos2::new(c.x + 5.0, c.y - 4.0), Pos2::new(c.x + 5.0, c.y - 2.0)],
+                [
+                    Pos2::new(c.x + 5.0, c.y - 4.0),
+                    Pos2::new(c.x + 5.0, c.y - 2.0),
+                ],
                 s,
             );
         }
         "plus" => {
-            p.line_segment(
-                [Pos2::new(c.x - 4.0, c.y), Pos2::new(c.x + 4.0, c.y)],
-                s,
-            );
-            p.line_segment(
-                [Pos2::new(c.x, c.y - 4.0), Pos2::new(c.x, c.y + 4.0)],
-                s,
-            );
+            p.line_segment([Pos2::new(c.x - 4.0, c.y), Pos2::new(c.x + 4.0, c.y)], s);
+            p.line_segment([Pos2::new(c.x, c.y - 4.0), Pos2::new(c.x, c.y + 4.0)], s);
         }
         "copy" => {
             let a = Rect::from_center_size(Pos2::new(c.x - 1.5, c.y - 1.5), Vec2::new(7.0, 8.0));
@@ -2014,13 +2231,19 @@ fn library_tool_icon(p: &egui::Painter, c: Pos2, kind: &str) {
         }
         _ => {
             p.line_segment(
-                [Pos2::new(c.x - 4.0, c.y - 3.0), Pos2::new(c.x + 4.0, c.y - 3.0)],
+                [
+                    Pos2::new(c.x - 4.0, c.y - 3.0),
+                    Pos2::new(c.x + 4.0, c.y - 3.0),
+                ],
                 s,
             );
             let r = Rect::from_center_size(Pos2::new(c.x, c.y + 1.0), Vec2::new(6.0, 7.0));
             p.rect_stroke(r, 0.0, s, StrokeKind::Inside);
             p.line_segment(
-                [Pos2::new(c.x - 2.0, c.y + 3.5), Pos2::new(c.x + 2.0, c.y + 3.5)],
+                [
+                    Pos2::new(c.x - 2.0, c.y + 3.5),
+                    Pos2::new(c.x + 2.0, c.y + 3.5),
+                ],
                 s,
             );
         }
@@ -2042,7 +2265,8 @@ pub fn starter_files(name: &str, starter: Starter) -> (String, String, String) {
     };
 
     let body = match starter {
-        Starter::Blank => r##"<header class="site-header">
+        Starter::Blank => {
+            r##"<header class="site-header">
   <a class="logo" href="index.html">SITE NAME</a>
   <nav class="site-nav">
     <a href="#work">Work</a>
@@ -2068,8 +2292,10 @@ pub fn starter_files(name: &str, starter: Starter) -> (String, String, String) {
 </main>
 <footer id="contact" class="site-footer">
   <p>SITE NAME — built with WebCraft.</p>
-</footer>"##,
-        Starter::Portfolio => r##"<header class="site-header">
+</footer>"##
+        }
+        Starter::Portfolio => {
+            r##"<header class="site-header">
   <a class="logo" href="index.html">SITE NAME</a>
   <nav class="site-nav">
     <a href="#work">Work</a>
@@ -2098,8 +2324,10 @@ pub fn starter_files(name: &str, starter: Starter) -> (String, String, String) {
 </main>
 <footer id="contact" class="site-footer">
   <p>SITE NAME — hello@example.com</p>
-</footer>"##,
-        Starter::Shop => r##"<header class="site-header">
+</footer>"##
+        }
+        Starter::Shop => {
+            r##"<header class="site-header">
   <a class="logo" href="index.html">SITE NAME</a>
   <nav class="site-nav">
     <a href="#shop">Shop</a>
@@ -2129,7 +2357,8 @@ pub fn starter_files(name: &str, starter: Starter) -> (String, String, String) {
 </main>
 <footer id="contact" class="site-footer">
   <p>SITE NAME — orders@example.com</p>
-</footer>"##,
+</footer>"##
+        }
     };
 
     let html = format!(

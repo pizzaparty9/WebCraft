@@ -1,13 +1,13 @@
-﻿//! Code view: tokenised, editable source with a line-number gutter and the
+//! Code view: tokenised, editable source with a line-number gutter and the
 //! same byte spans the live preview uses.
 
 use dw_engine::NToken;
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use egui::text_edit::TextEditState;
 use egui::{
-    Align, Align2, Color32, FontId, Frame, Margin, Pos2, Rect, ScrollArea, Sense, Stroke, TextEdit,
+    Align2, Color32, FontId, Frame, Key, Margin, Modifiers, Pos2, ScrollArea, Sense, Stroke, TextEdit,
     Ui, Vec2,
 };
-use egui::text_edit::TextEditState;
 use ropey::Rope;
 
 use crate::theme;
@@ -18,6 +18,10 @@ pub struct EditorInfo {
     pub caret: usize,
     pub line: usize,
     pub col: usize,
+    /// The person pressed Tab right after a saved snippet trigger; the caller
+    /// expands it at `caret`. Tab is only taken when a trigger really matches,
+    /// so ordinary indentation still works.
+    pub expand: bool,
 }
 
 fn color_for(kind: &str) -> Color32 {
@@ -43,6 +47,7 @@ fn build_job(
     wrap: f32,
     line_height: f32,
     php_syntax: bool,
+    highlight: Option<(usize, usize)>,
 ) -> LayoutJob {
     let font = FontId::monospace(theme::code_size());
     let mut job = LayoutJob {
@@ -60,16 +65,41 @@ fn build_job(
         ..Default::default()
     };
 
+    let hl = highlight.filter(|(from, to)| to > from);
     let mut last = 0usize;
-    let mut push = |from: usize, to: usize, color: Color32, job: &mut LayoutJob| {
+    let push = |from: usize, to: usize, color: Color32, job: &mut LayoutJob| {
         if to <= from {
             return;
         }
-        if let Some(slice) = text.get(from..to) {
-            if !slice.is_empty() {
-                job.append(slice, 0.0, fmt(color));
+        let Some(slice) = text.get(from..to) else {
+            return;
+        };
+        if slice.is_empty() {
+            return;
+        }
+        // Split the token at the selected element's source range so the wash
+        // sits behind the exact tag without recolouring the surrounding text.
+        if let Some((hl_start, hl_end)) = hl {
+            let a = hl_start.clamp(from, to);
+            let b = hl_end.clamp(from, to);
+            if a < b {
+                if let (Some(leading), Some(marked), Some(trailing)) =
+                    (text.get(from..a), text.get(a..b), text.get(b..to))
+                {
+                    if !leading.is_empty() {
+                        job.append(leading, 0.0, fmt(color));
+                    }
+                    let mut selected = fmt(color);
+                    selected.background = theme::CODE_HIGHLIGHT;
+                    job.append(marked, 0.0, selected);
+                    if !trailing.is_empty() {
+                        job.append(trailing, 0.0, fmt(color));
+                    }
+                    return;
+                }
             }
         }
+        job.append(slice, 0.0, fmt(color));
     };
 
     for tok in tokens {
@@ -77,7 +107,11 @@ fn build_job(
             continue;
         }
         push(last, tok.start, theme::SYN_TEXT, &mut job);
-        let kind = if !php_syntax && tok.kind == "php" { "text" } else { tok.kind.as_str() };
+        let kind = if !php_syntax && tok.kind == "php" {
+            "text"
+        } else {
+            tok.kind.as_str()
+        };
         push(tok.start, tok.end, color_for(kind), &mut job);
         last = tok.end;
     }
@@ -102,19 +136,17 @@ pub fn code_editor(
     reveal: Option<(usize, usize)>,
     scroll_to_line: Option<usize>,
     php_syntax: bool,
+    highlight: Option<(usize, usize)>,
+    triggers: &[String],
 ) -> EditorInfo {
     let font = FontId::monospace(theme::code_size());
     let row_h = ui.fonts_mut(|f| f.row_height(&font));
     let line_h = row_h + ui.spacing().extra_text_line_spacing;
     let char_w = ui
         .fonts_mut(|f| {
-            f.layout_no_wrap(
-                "MMMMMMMMMM".to_string(),
-                font.clone(),
-                Color32::WHITE,
-            )
-            .size()
-            .x
+            f.layout_no_wrap("MMMMMMMMMM".to_string(), font.clone(), Color32::WHITE)
+                .size()
+                .x
                 / 10.0
         })
         .max(5.0);
@@ -122,6 +154,10 @@ pub fn code_editor(
     // One rope per frame backs the line gutter and the caret read-out: line
     // counts and byte↔char lookups stay cheap even for long PHP pages.
     let rope = Rope::from_str(text);
+    let highlight = highlight
+        .map(|(start, end)| (start.min(text.len()), end.min(text.len())))
+        .filter(|(start, end)| end > start);
+    let highlight_line = highlight.map(|(start, _)| rope.byte_to_line(start));
     let lines = rope.len_lines();
     let longest = rope
         .lines()
@@ -138,7 +174,24 @@ pub fn code_editor(
     let digits = lines.to_string().len().max(2);
     let gutter_w = (digits as f32 * char_w + 18.0).max(38.0);
 
-    let id = ui.make_persistent_id("dw_code_editor");
+    let id = egui::Id::new("dw_code_editor");
+
+    // Trigger + Tab: take the Tab only when the word before the caret is a
+    // saved snippet's trigger. Everything else falls through to the editor's
+    // own Tab handling, so indentation is unchanged.
+    let mut expand = false;
+    let tab = ui.input(|i| i.key_pressed(Key::Tab) && i.modifiers == Modifiers::NONE);
+    if tab && !triggers.is_empty() && ui.memory(|m| m.has_focus(id)) {
+        let caret = TextEditState::load(ui.ctx(), id)
+            .and_then(|s| s.cursor.char_range().map(|r| r.primary.index.0))
+            .unwrap_or(0);
+        if let Some((_, word)) = crate::trigger_word_before(text, caret) {
+            if triggers.iter().any(|t| t.eq_ignore_ascii_case(&word)) {
+                ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab));
+                expand = true;
+            }
+        }
+    }
 
     if let Some((start, end)) = reveal {
         let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
@@ -169,6 +222,7 @@ pub fn code_editor(
         caret: 0,
         line: 1,
         col: 1,
+        expand,
     };
 
     area.show(ui, |ui| {
@@ -191,7 +245,22 @@ pub fn code_editor(
                     break;
                 }
                 let is_tens = (i + 1) % 10 == 0;
-                let color = if is_tens {
+                let is_source = highlight_line == Some(i);
+                if is_source {
+                    let row = egui::Rect::from_min_size(
+                        Pos2::new(gutter.left(), gutter.top() + i as f32 * line_h),
+                        Vec2::new(gutter.width(), line_h),
+                    );
+                    painter.rect_filled(row, 0.0, theme::CODE_HIGHLIGHT_GUTTER);
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(row.left_top(), Vec2::new(2.0, line_h)),
+                        0.0,
+                        theme::ACCENT,
+                    );
+                }
+                let color = if is_source {
+                    theme::ACCENT
+                } else if is_tens {
                     Color32::from_rgb(0x9a, 0x9a, 0x9a)
                 } else {
                     theme::TEXT_FAINT
@@ -207,12 +276,19 @@ pub fn code_editor(
 
             let token_copy = tokens.to_vec();
             let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
-                let job = build_job(buf.as_str(), &token_copy, wrap, line_h, php_syntax);
+                let job = build_job(
+                    buf.as_str(),
+                    &token_copy,
+                    wrap,
+                    line_h,
+                    php_syntax,
+                    highlight,
+                );
                 ui.fonts_mut(|f| f.layout_job(job))
             };
 
             let out = TextEdit::multiline(text)
-                .id_salt("dw_code_editor")
+                .id(egui::Id::new("dw_code_editor"))
                 .font(font.clone())
                 .code_editor()
                 .frame(Frame::NONE)
@@ -245,23 +321,68 @@ pub fn code_editor(
     info
 }
 
-/// Small utility used by panels to draw an empty gutter rectangle.
-pub fn fill(ui: &Ui, rect: Rect, color: Color32) {
-    ui.painter().rect_filled(rect, 0.0, color);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// Align helper shared by status/toolbar drawing.
-pub fn centered_text(ui: &Ui, rect: Rect, text: &str, size: f32, color: Color32, align: Align) {
-    let pos = match align {
-        Align::Min => Pos2::new(rect.left(), rect.center().y),
-        Align::Center => rect.center(),
-        Align::Max => Pos2::new(rect.right(), rect.center().y),
-    };
-    let anchor = match align {
-        Align::Min => Align2::LEFT_CENTER,
-        Align::Center => Align2::CENTER_CENTER,
-        Align::Max => Align2::RIGHT_CENTER,
-    };
-    ui.painter()
-        .text(pos, anchor, text, FontId::proportional(size), color);
+    fn marked_text(job: &LayoutJob, text: &str) -> String {
+        job.sections
+            .iter()
+            .filter(|section| section.format.background != Color32::TRANSPARENT)
+            .map(|section| &text[section.byte_range.start.0..section.byte_range.end.0])
+            .collect()
+    }
+
+    fn rebuilt_text(job: &LayoutJob, text: &str) -> String {
+        job.sections
+            .iter()
+            .map(|section| &text[section.byte_range.start.0..section.byte_range.end.0])
+            .collect()
+    }
+
+    #[test]
+    fn highlight_marks_only_the_selected_tag() {
+        let text = "<div id=\"a\">Hello</div>";
+        let tokens = vec![NToken {
+            start: 0,
+            end: text.len(),
+            kind: "tag".into(),
+        }];
+        let job = build_job(text, &tokens, f32::INFINITY, 14.0, false, Some((0, 12)));
+        assert_eq!(marked_text(&job, text), "<div id=\"a\">");
+        assert_eq!(rebuilt_text(&job, text), text);
+    }
+
+    #[test]
+    fn highlight_can_cross_token_boundaries() {
+        let text = "<img src=\"x.png\" />";
+        let tokens = vec![
+            NToken {
+                start: 0,
+                end: 5,
+                kind: "tag".into(),
+            },
+            NToken {
+                start: 5,
+                end: text.len(),
+                kind: "attr".into(),
+            },
+        ];
+        let job = build_job(text, &tokens, f32::INFINITY, 14.0, false, Some((3, 8)));
+        assert_eq!(marked_text(&job, text), "g src");
+        assert_eq!(rebuilt_text(&job, text), text);
+    }
+
+    #[test]
+    fn out_of_range_highlight_is_ignored() {
+        let text = "<p>Hi</p>";
+        let tokens = vec![NToken {
+            start: 0,
+            end: text.len(),
+            kind: "tag".into(),
+        }];
+        let job = build_job(text, &tokens, f32::INFINITY, 14.0, false, Some((40, 50)));
+        assert_eq!(marked_text(&job, text), "");
+        assert_eq!(rebuilt_text(&job, text), text);
+    }
 }

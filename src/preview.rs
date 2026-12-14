@@ -11,10 +11,10 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use dw_engine::{api_css_rules, api_dom, NNode, NRule};
+use dw_engine::{NNode, NRule, api_css_rules, api_dom};
 use egui::{
-    Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, Vec2, vec2,
+    Align2, Color32, FontFamily, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle,
+    TextureOptions, Ui, Vec2, vec2,
 };
 
 use crate::dom::DomTree;
@@ -209,12 +209,8 @@ pub fn show(
     // Linked stylesheets are read from disk and folded into the CSS used by
     // the painter; browsers do the same, so sliced layouts that keep their
     // slice positions/backgrounds in an external .css render faithfully.
-    let (linked_css, linked_bases) = linked_stylesheets_cached(
-        html,
-        doc_path,
-        root,
-        opts.linked_generation,
-    );
+    let (linked_css, linked_bases) =
+        linked_stylesheets_cached(html, doc_path, root, opts.linked_generation);
     let css_full = if linked_css.is_empty() {
         css.to_string()
     } else {
@@ -282,7 +278,11 @@ pub fn show(
             .max(320.0),
     };
     let page_h_est = px_of(&main_style, "height")
-        .or_else(|| first.and_then(|id| attr(&nodes[id], "height")).map(parse_px))
+        .or_else(|| {
+            first
+                .and_then(|id| attr(&nodes[id], "height"))
+                .map(parse_px)
+        })
         .unwrap_or(900.0)
         .max(320.0);
 
@@ -468,15 +468,21 @@ pub fn show(
         None
     };
 
-    let double_clicked = if opts.interactive && !opts.live_mode && response.double_clicked() && !editing {
+    let double_clicked = if opts.interactive && response.double_clicked() && !editing {
         pointer.and_then(hit)
     } else {
         None
     };
 
     // ------------------------------------------------- resize handles
-    let selected_box = selected
-        .and_then(|id| renderer.boxes.iter().rev().find(|b| b.node == id).map(|b| (id, b.rect, b.page_rect)));
+    let selected_box = selected.and_then(|id| {
+        renderer
+            .boxes
+            .iter()
+            .rev()
+            .find(|b| b.node == id)
+            .map(|b| (id, b.rect, b.page_rect))
+    });
     let handles = selected_box
         .filter(|_| opts.interactive && !editing && !opts.live_mode)
         .map(|(_, r, _)| resize_handles(r))
@@ -565,9 +571,18 @@ pub fn show(
                 Stroke::new(1.6, Color32::from_rgb(0x5a, 0xb4, 0xff)),
                 StrokeKind::Outside,
             );
-            painter.rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(0x38, 0x8f, 0xe0, 18));
+            painter.rect_filled(
+                screen,
+                0.0,
+                Color32::from_rgba_unmultiplied(0x38, 0x8f, 0xe0, 18),
+            );
             let label = format!("{:.0} × {:.0}", width, height);
-            tag_chip(&painter, screen, &label, Color32::from_rgb(0x1f, 0x5c, 0x8a));
+            tag_chip(
+                &painter,
+                screen,
+                &label,
+                Color32::from_rgb(0x1f, 0x5c, 0x8a),
+            );
         }
     }
 
@@ -575,7 +590,13 @@ pub fn show(
     // A pointer press within a few screen pixels of a guide line drags the
     // guide, not whatever element the press landed on.
     let mut guide_press: Option<usize> = None;
-    if !editing && resize.is_none() && opts.interactive && !opts.live_mode && opts.guides_visible && response.drag_started() {
+    if !editing
+        && resize.is_none()
+        && opts.interactive
+        && !opts.live_mode
+        && opts.guides_visible
+        && response.drag_started()
+    {
         if let Some(p) = pointer {
             if let Some(idx) = guide_at(p, canvas, opts.guides, 5.0) {
                 guide_press = Some(idx);
@@ -612,7 +633,13 @@ pub fn show(
     }
     // Hovering a guide line shows a resize cursor so it is obvious the line
     // itself can be dragged.
-    if guide_press.is_none() && !editing && !opts.live_mode && opts.guides_visible && resize.is_none() && drag.is_none() {
+    if guide_press.is_none()
+        && !editing
+        && !opts.live_mode
+        && opts.guides_visible
+        && resize.is_none()
+        && drag.is_none()
+    {
         if let Some(p) = pointer {
             if rect.contains(p) {
                 if let Some(idx) = guide_at(p, canvas, opts.guides, 4.0) {
@@ -662,11 +689,19 @@ pub fn show(
                 let view = canvas.map(canvas.page);
                 if let Some(line) = snap_x {
                     let x = canvas.point(Pos2::new(line, 0.0)).x;
-                    painter.vline(x, view.top()..=view.bottom(), Stroke::new(1.0, Color32::from_rgb(0xe0, 0x40, 0xa0)));
+                    painter.vline(
+                        x,
+                        view.top()..=view.bottom(),
+                        Stroke::new(1.0, Color32::from_rgb(0xe0, 0x40, 0xa0)),
+                    );
                 }
                 if let Some(line) = snap_y {
                     let y = canvas.point(Pos2::new(0.0, line)).y;
-                    painter.hline(view.left()..=view.right(), y, Stroke::new(1.0, Color32::from_rgb(0xe0, 0x40, 0xa0)));
+                    painter.hline(
+                        view.left()..=view.right(),
+                        y,
+                        Stroke::new(1.0, Color32::from_rgb(0xe0, 0x40, 0xa0)),
+                    );
                 }
             }
             drag_delta = delta;
@@ -694,7 +729,12 @@ pub fn show(
                 Stroke::new(1.0, Color32::from_rgb(0x6f, 0xb4, 0xe8)),
                 StrokeKind::Inside,
             );
-            tag_chip(&painter, b.rect, &b.label, Color32::from_rgb(0x2e, 0x5a, 0x82));
+            tag_chip(
+                &painter,
+                b.rect,
+                &b.label,
+                Color32::from_rgb(0x2e, 0x5a, 0x82),
+            );
         }
     }
 
@@ -716,7 +756,12 @@ pub fn show(
                 // Resize grips on the selection.
                 for (dir, r) in &handles {
                     painter.rect_filled(*r, 1.5, Color32::WHITE);
-                    painter.rect_stroke(*r, 1.5, Stroke::new(1.0, Color32::from_rgb(0x2f, 0x6f, 0xa8)), StrokeKind::Inside);
+                    painter.rect_stroke(
+                        *r,
+                        1.5,
+                        Stroke::new(1.0, Color32::from_rgb(0x2f, 0x6f, 0xa8)),
+                        StrokeKind::Inside,
+                    );
                     if let Some(p) = pointer {
                         if r.contains(p) {
                             let icon = match *dir {
@@ -729,8 +774,8 @@ pub fn show(
                         }
                     }
                 }
+            }
         }
-    }
     }
 
     if let Some(d) = drag.as_ref() {
@@ -807,7 +852,12 @@ fn resize_handles(r: Rect) -> Vec<(u8, Rect)> {
         (RESIZE_SE, r.right(), r.bottom()),
     ];
     pts.iter()
-        .map(|(dir, x, y)| (*dir, Rect::from_center_size(Pos2::new(*x, *y), vec2(HANDLE, HANDLE))))
+        .map(|(dir, x, y)| {
+            (
+                *dir,
+                Rect::from_center_size(Pos2::new(*x, *y), vec2(HANDLE, HANDLE)),
+            )
+        })
         .collect()
 }
 
@@ -845,7 +895,11 @@ fn guide_at(p: Pos2, canvas: Canvas, guides: &[(f32, bool)], tol: f32) -> Option
         } else {
             canvas.point(Pos2::new(0.0, *g)).y
         };
-        let d = if *vertical { (p.x - screen).abs() } else { (p.y - screen).abs() };
+        let d = if *vertical {
+            (p.x - screen).abs()
+        } else {
+            (p.y - screen).abs()
+        };
         if d <= tol {
             return Some(i);
         }
@@ -957,7 +1011,10 @@ fn snap_drag_lines(
         }
     }
     (
-        Vec2::new(delta.x + best_x.map(|(a, _)| a).unwrap_or(0.0), delta.y + best_y.map(|(a, _)| a).unwrap_or(0.0)),
+        Vec2::new(
+            delta.x + best_x.map(|(a, _)| a).unwrap_or(0.0),
+            delta.y + best_y.map(|(a, _)| a).unwrap_or(0.0),
+        ),
         best_x.map(|(_, l)| l),
         best_y.map(|(_, l)| l),
     )
@@ -1110,7 +1167,8 @@ impl<'a> Renderer<'a> {
         let is_abs = position == "absolute" || position == "fixed";
         let positioned = is_abs || position == "relative";
         let display = style.get("display").unwrap_or("block").to_string();
-        let inline_level = display == "inline" || display == "inline-block" || display == "inline-flex";
+        let inline_level =
+            display == "inline" || display == "inline-block" || display == "inline-flex";
         let pad = edges(&style, "padding");
         let border = border_edges(&style);
         let containing_before = self.containing;
@@ -1361,18 +1419,26 @@ impl<'a> Renderer<'a> {
             if self.nodes[child].kind != 0 {
                 continue;
             }
-            let cs = resolve_style(self.nodes, self.rules, child, parent_style, self.hover_chain);
+            let cs = resolve_style(
+                self.nodes,
+                self.rules,
+                child,
+                parent_style,
+                self.hover_chain,
+            );
             if cs.get("display") == Some("none") {
                 continue;
             }
-            if cs
-                .get("position")
-                .map(|p| p == "absolute" || p == "fixed")
-                == Some(true)
-            {
+            if cs.get("position").map(|p| p == "absolute" || p == "fixed") == Some(true) {
                 if render_abs {
                     let mut ignored = 0.0;
-                    self.render_node_impl(child, self.containing, parent_style, &mut ignored, false);
+                    self.render_node_impl(
+                        child,
+                        self.containing,
+                        parent_style,
+                        &mut ignored,
+                        false,
+                    );
                 }
                 continue;
             }
@@ -1403,19 +1469,21 @@ impl<'a> Renderer<'a> {
         let explicit_w = self.len(style, "width", avail);
         let explicit_h = self.len(style, "height", avail_w.max(1.0));
         let display = style.get("display").unwrap_or("block");
-        let inline_level = shrink
-            || display == "inline"
-            || display == "inline-block"
-            || display == "inline-flex";
+        let inline_level =
+            shrink || display == "inline" || display == "inline-block" || display == "inline-flex";
 
         if tag == "img" {
             let mut w = explicit_w.unwrap_or(0.0);
             let mut h = explicit_h.unwrap_or(0.0);
             if w <= 0.0 || h <= 0.0 {
-                if let Some(aw) = attr(&self.nodes[id], "width").and_then(|v| parse_len(v, 0.0, 16.0, 1000.0, 800.0)) {
+                if let Some(aw) = attr(&self.nodes[id], "width")
+                    .and_then(|v| parse_len(v, 0.0, 16.0, 1000.0, 800.0))
+                {
                     w = w.max(aw);
                 }
-                if let Some(ah) = attr(&self.nodes[id], "height").and_then(|v| parse_len(v, 0.0, 16.0, 1000.0, 800.0)) {
+                if let Some(ah) = attr(&self.nodes[id], "height")
+                    .and_then(|v| parse_len(v, 0.0, 16.0, 1000.0, 800.0))
+                {
                     h = h.max(ah);
                 }
             }
@@ -1427,7 +1495,11 @@ impl<'a> Renderer<'a> {
                         w = size.x.min((avail - extra_w).max(1.0));
                     }
                     if h <= 0.0 {
-                        h = if size.x > 0.0 { size.y * w / size.x } else { size.y };
+                        h = if size.x > 0.0 {
+                            size.y * w / size.x
+                        } else {
+                            size.y
+                        };
                     }
                 }
             }
@@ -1443,10 +1515,8 @@ impl<'a> Renderer<'a> {
         let content_w = explicit_w.unwrap_or(avail) - extra_w;
         let content_w = content_w.max(1.0);
         if !collapse(&text).is_empty() {
-            let spacing = self
-                .len(style, "letter-spacing", content_w)
-                .unwrap_or(0.0)
-                * self.canvas.scale;
+            let spacing =
+                self.len(style, "letter-spacing", content_w).unwrap_or(0.0) * self.canvas.scale;
             let wrapped = wrap_text(
                 self.painter,
                 &text,
@@ -1469,7 +1539,12 @@ impl<'a> Renderer<'a> {
         }
 
         if display == "flex" || display == "inline-flex" {
-            let items = self.item_list(id, style, Rect::from_min_size(Pos2::ZERO, vec2(avail, 1000.0)), false);
+            let items = self.item_list(
+                id,
+                style,
+                Rect::from_min_size(Pos2::ZERO, vec2(avail, 1000.0)),
+                false,
+            );
             let col = style
                 .get("flex-direction")
                 .map(|d| d.starts_with("column"))
@@ -1491,7 +1566,11 @@ impl<'a> Renderer<'a> {
                     main += gap;
                 }
             }
-            let width = explicit_w.unwrap_or(if inline_level { cross.max(text_w) } else { avail - extra_w });
+            let width = explicit_w.unwrap_or(if inline_level {
+                cross.max(text_w)
+            } else {
+                avail - extra_w
+            });
             let height = explicit_h.unwrap_or(if col { main } else { cross }.max(text_h));
             return (width + extra_w, height + extra_h);
         }
@@ -1502,7 +1581,12 @@ impl<'a> Renderer<'a> {
                 content_w,
                 self.flex_gap(style, true, content_w),
             );
-            let items = self.item_list(id, style, Rect::from_min_size(Pos2::ZERO, vec2(avail, 1000.0)), false);
+            let items = self.item_list(
+                id,
+                style,
+                Rect::from_min_size(Pos2::ZERO, vec2(avail, 1000.0)),
+                false,
+            );
             let cols = tracks.len().max(1);
             let mut heights = vec![0.0f32; (items.len() + cols - 1) / cols];
             for (i, (child, cs)) in items.iter().enumerate() {
@@ -1514,17 +1598,25 @@ impl<'a> Renderer<'a> {
                 }
             }
             let gap = self.flex_gap(style, false, content_w);
-            let height: f32 = heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32;
-            let track_total: f32 = tracks.iter().sum::<f32>()
-                + gap * tracks.len().saturating_sub(1) as f32;
-            let width = explicit_w.unwrap_or(if inline_level { track_total } else { avail - extra_w });
+            let height: f32 =
+                heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32;
+            let track_total: f32 =
+                tracks.iter().sum::<f32>() + gap * tracks.len().saturating_sub(1) as f32;
+            let width = explicit_w.unwrap_or(if inline_level {
+                track_total
+            } else {
+                avail - extra_w
+            });
             return (width + extra_w, explicit_h.unwrap_or(height) + extra_h);
         }
 
         if tag == "table" {
             let layout = self.table_layout(id, content_w, style);
             let width = explicit_w.unwrap_or(avail - extra_w);
-            return (width + extra_w, explicit_h.unwrap_or(layout.height()) + extra_h);
+            return (
+                width + extra_w,
+                explicit_h.unwrap_or(layout.height()) + extra_h,
+            );
         }
 
         let mut children_h = 0.0f32;
@@ -1551,10 +1643,7 @@ impl<'a> Renderer<'a> {
             avail - extra_w
         });
         let height = explicit_h.unwrap_or(text_h + children_h);
-        (
-            width.max(1.0) + extra_w,
-            height.max(1.0) + extra_h,
-        )
+        (width.max(1.0) + extra_w, height.max(1.0) + extra_h)
     }
 
     fn flex_gap(&self, style: &Style, horizontal: bool, base: f32) -> f32 {
@@ -1660,8 +1749,13 @@ impl<'a> Renderer<'a> {
                 "center" => (content.left() + free / 2.0, 0.0),
                 "flex-end" | "end" | "right" => (content.left() + free, 0.0),
                 "space-between" if n > 1 => (content.left(), free / (n - 1) as f32),
-                "space-around" if n > 0 => (content.left() + free / (n as f32 * 2.0), free / n as f32),
-                "space-evenly" if n > 0 => (content.left() + free / (n as f32 + 1.0), free / (n as f32 + 1.0)),
+                "space-around" if n > 0 => {
+                    (content.left() + free / (n as f32 * 2.0), free / n as f32)
+                }
+                "space-evenly" if n > 0 => (
+                    content.left() + free / (n as f32 + 1.0),
+                    free / (n as f32 + 1.0),
+                ),
                 _ => (content.left(), 0.0),
             };
             // Auto margins absorb free space before the explicit gap logic.
@@ -1674,10 +1768,22 @@ impl<'a> Renderer<'a> {
                 .filter(|(_, cs, _, _, _)| cs.get("margin-right") == Some("auto"))
                 .count();
             let auto_slots = auto_left + auto_right;
-            let auto_each = if auto_slots > 0 { free / auto_slots as f32 } else { 0.0 };
+            let auto_each = if auto_slots > 0 {
+                free / auto_slots as f32
+            } else {
+                0.0
+            };
             for (child, cs, w, h, m) in line {
-                let ml = if cs.get("margin-left") == Some("auto") { auto_each } else { m[3] };
-                let mr = if cs.get("margin-right") == Some("auto") { auto_each } else { m[1] };
+                let ml = if cs.get("margin-left") == Some("auto") {
+                    auto_each
+                } else {
+                    m[3]
+                };
+                let mr = if cs.get("margin-right") == Some("auto") {
+                    auto_each
+                } else {
+                    m[1]
+                };
                 let child_h = match align.as_str() {
                     "stretch" if cs.get("height").is_none() => (line_h - m[0] - m[2]).max(1.0),
                     _ => h,
@@ -1687,10 +1793,7 @@ impl<'a> Renderer<'a> {
                     "flex-end" | "end" => y + line_h - child_h - m[2],
                     _ => y + m[0],
                 };
-                let rect = Rect::from_min_size(
-                    Pos2::new(x + ml, child_y),
-                    vec2(w, child_h),
-                );
+                let rect = Rect::from_min_size(Pos2::new(x + ml, child_y), vec2(w, child_h));
                 self.render_node_forced(child, rect, style);
                 x += ml + w + mr + col_gap + extra_gap;
             }
@@ -1724,7 +1827,10 @@ impl<'a> Renderer<'a> {
             "flex-end" | "end" => (content.top() + free, 0.0),
             "space-between" if n > 1 => (content.top(), free / (n - 1) as f32),
             "space-around" if n > 0 => (content.top() + free / (n as f32 * 2.0), free / n as f32),
-            "space-evenly" if n > 0 => (content.top() + free / (n as f32 + 1.0), free / (n as f32 + 1.0)),
+            "space-evenly" if n > 0 => (
+                content.top() + free / (n as f32 + 1.0),
+                free / (n as f32 + 1.0),
+            ),
             _ => (content.top(), 0.0),
         };
         for ((child, cs), (w, h, m)) in items.into_iter().zip(boxes) {
@@ -1759,7 +1865,10 @@ impl<'a> Renderer<'a> {
             let (weight, min) = if lower.starts_with("minmax(") {
                 let inner = &v[v.find('(').unwrap_or(0) + 1..v.rfind(')').unwrap_or(v.len())];
                 let parts = split_css_tokens(inner);
-                let a = parts.first().map(|s| resolve_track_len(s, avail)).unwrap_or(0.0);
+                let a = parts
+                    .first()
+                    .map(|s| resolve_track_len(s, avail))
+                    .unwrap_or(0.0);
                 let b = parts.get(1).copied().unwrap_or("1fr");
                 let blue = resolve_track_fr(b);
                 (blue.unwrap_or(0.0), a)
@@ -1870,7 +1979,10 @@ impl<'a> Renderer<'a> {
                     let m = edges(cs, "margin");
                     let rect = Rect::from_min_size(
                         Pos2::new(cx + m[3], cy + m[0]),
-                        vec2((child_w - m[1] - m[3]).max(1.0), (child_h - m[0] - m[2]).max(1.0)),
+                        vec2(
+                            (child_w - m[1] - m[3]).max(1.0),
+                            (child_h - m[0] - m[2]).max(1.0),
+                        ),
                     );
                     self.render_node_forced(*child, rect, style);
                 }
@@ -1889,7 +2001,10 @@ impl<'a> Renderer<'a> {
             }
             let tag = self.nodes[*child].tag.to_ascii_lowercase();
             if tag == "tr" {
-                out.push((*child, resolve_style(self.nodes, self.rules, *child, parent, self.hover_chain)));
+                out.push((
+                    *child,
+                    resolve_style(self.nodes, self.rules, *child, parent, self.hover_chain),
+                ));
             } else if tag == "thead" || tag == "tbody" || tag == "tfoot" {
                 let style = resolve_style(self.nodes, self.rules, *child, parent, self.hover_chain);
                 self.table_rows_styled(*child, &style, out);
@@ -1913,9 +2028,10 @@ impl<'a> Renderer<'a> {
                 continue;
             }
             let cs = resolve_style(self.nodes, self.rules, child, style, self.hover_chain);
-            let explicit = self
-                .len(&cs, "width", avail)
-                .or_else(|| attr(&self.nodes[child], "width").and_then(|v| parse_len(v, 0.0, 16.0, 1000.0, 800.0)));
+            let explicit = self.len(&cs, "width", avail).or_else(|| {
+                attr(&self.nodes[child], "width")
+                    .and_then(|v| parse_len(v, 0.0, 16.0, 1000.0, 800.0))
+            });
             let w = match explicit {
                 Some(w) => w,
                 None => {
@@ -2008,7 +2124,12 @@ impl<'a> Renderer<'a> {
                 }
             }
         }
-        let cols = cells.iter().map(|c| c.col + c.colspan).max().unwrap_or(1).max(1);
+        let cols = cells
+            .iter()
+            .map(|c| c.col + c.colspan)
+            .max()
+            .unwrap_or(1)
+            .max(1);
 
         // --- column widths: narrow spans pin their columns before wider spans
         // distribute what is left over.
@@ -2082,8 +2203,8 @@ impl<'a> Renderer<'a> {
             if span == 0 {
                 continue;
             }
-            let span_h: f32 = heights.iter().skip(cell.row).take(span).sum::<f32>()
-                + spacing * (span - 1) as f32;
+            let span_h: f32 =
+                heights.iter().skip(cell.row).take(span).sum::<f32>() + spacing * (span - 1) as f32;
             let cell_w: f32 = widths.iter().skip(cell.col).take(cell.colspan).sum();
             let (_, h) = self.preferred_size(cell.node, &cell.style, cell_w);
             if h > span_h {
@@ -2124,7 +2245,15 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn register(&mut self, id: usize, rect: Rect, class: &str, tag: &str, position: &str, is_image: bool) {
+    fn register(
+        &mut self,
+        id: usize,
+        rect: Rect,
+        class: &str,
+        tag: &str,
+        position: &str,
+        is_image: bool,
+    ) {
         let screen = self.canvas.map(rect);
         if screen.width() < 2.0 || screen.height() < 2.0 {
             return;
@@ -2180,8 +2309,11 @@ impl<'a> Renderer<'a> {
         let color = apply_opacity(color, style);
         let radius = parse_border_radius(style, rect);
         if color.a() > 0 {
-            self.painter_for_clip()
-                .rect_filled(self.canvas.map(rect), radius * self.canvas.scale, color);
+            self.painter_for_clip().rect_filled(
+                self.canvas.map(rect),
+                radius * self.canvas.scale,
+                color,
+            );
         }
         if let Some(gradient) = gradient_source {
             if let Some((dir, stops)) = parse_linear_gradient(&gradient) {
@@ -2222,7 +2354,12 @@ impl<'a> Renderer<'a> {
             screen.right_bottom(),
             screen.left_bottom(),
         ];
-        let page_corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+        let page_corners = [
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ];
         let mut mesh = egui::Mesh::default();
         for (corner, page_corner) in corners.iter().zip(page_corners.iter()) {
             let color = apply_opacity(color_along(stops, project(*page_corner)), style);
@@ -2299,14 +2436,8 @@ impl<'a> Renderer<'a> {
             }
             let strip = match side {
                 0 => Rect::from_min_max(scaled.min, Pos2::new(scaled.right(), scaled.top() + w)),
-                1 => Rect::from_min_max(
-                    Pos2::new(scaled.right() - w, scaled.top()),
-                    scaled.max,
-                ),
-                2 => Rect::from_min_max(
-                    Pos2::new(scaled.left(), scaled.bottom() - w),
-                    scaled.max,
-                ),
+                1 => Rect::from_min_max(Pos2::new(scaled.right() - w, scaled.top()), scaled.max),
+                2 => Rect::from_min_max(Pos2::new(scaled.left(), scaled.bottom() - w), scaled.max),
                 _ => Rect::from_min_max(scaled.min, Pos2::new(scaled.left() + w, scaled.bottom())),
             };
             if dotted {
@@ -2413,7 +2544,12 @@ impl<'a> Renderer<'a> {
         // does with middle/bottom alignment.
         let box_h = content.height() * self.canvas.scale;
         let text_h = galley.size().y;
-        match style.get("vertical-align").unwrap_or("baseline").to_ascii_lowercase().as_str() {
+        match style
+            .get("vertical-align")
+            .unwrap_or("baseline")
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "middle" | "center" => y += ((box_h - text_h) / 2.0).max(0.0),
             "bottom" | "text-bottom" => y += (box_h - text_h).max(0.0),
             _ => {}
@@ -2426,19 +2562,11 @@ impl<'a> Renderer<'a> {
         p.galley(Pos2::new(x, y), galley, color);
     }
 
-    fn inline_galley(
-        &self,
-        text: &str,
-        style: &Style,
-        tag: &str,
-    ) -> std::sync::Arc<egui::Galley> {
+    fn inline_galley(&self, text: &str, style: &Style, tag: &str) -> std::sync::Arc<egui::Galley> {
         let font = self.font(style, tag);
         let color = self.text_color(style);
         let lh = self.line_height(style) * self.canvas.scale;
-        let spacing = self
-            .len(style, "letter-spacing", 400.0)
-            .unwrap_or(0.0)
-            * self.canvas.scale;
+        let spacing = self.len(style, "letter-spacing", 400.0).unwrap_or(0.0) * self.canvas.scale;
         let decoration = style
             .get("text-decoration-line")
             .or_else(|| style.get("text-decoration"))
@@ -2582,8 +2710,7 @@ impl<'a> Renderer<'a> {
                         continue;
                     }
                     if line_has_content
-                        && (pending_space
-                            || raw.chars().next().is_some_and(char::is_whitespace))
+                        && (pending_space || raw.chars().next().is_some_and(char::is_whitespace))
                     {
                         x += space_w;
                     }
@@ -2663,9 +2790,10 @@ impl<'a> Renderer<'a> {
                         continue;
                     }
                     let text = transform_text(&direct_text(self.nodes, child), &cs, true);
-                    let has_element_children = self.nodes[child].children.iter().any(|c| {
-                        self.nodes[*c].kind == 0 && self.nodes[*c].tag != "br"
-                    });
+                    let has_element_children = self.nodes[child]
+                        .children
+                        .iter()
+                        .any(|c| self.nodes[*c].kind == 0 && self.nodes[*c].tag != "br");
                     if text.is_empty() || has_element_children {
                         // Inline wrappers such as `<a><img></a>` and inline
                         // blocks with their own children still paint their box.
@@ -2778,7 +2906,11 @@ impl<'a> Renderer<'a> {
         }
         // Absolutely positioned children are above the inline text.
         for (child, cs, fixed) in absolute {
-            let cb = if fixed { self.canvas.page } else { self.containing };
+            let cb = if fixed {
+                self.canvas.page
+            } else {
+                self.containing
+            };
             let mut ignored = 0.0;
             self.render_node(child, cb, style, &mut ignored);
         }
@@ -2799,30 +2931,30 @@ impl<'a> Renderer<'a> {
             || tag == "strong"
             || tag == "h1"
             || tag == "h2";
-        let fam = if family.contains("georgia") || family.contains("times") || family.contains("serif")
-        {
-            if bold {
-                FontFamily::Name("serif-bold".into())
+        let fam =
+            if family.contains("georgia") || family.contains("times") || family.contains("serif") {
+                if bold {
+                    FontFamily::Name("serif-bold".into())
+                } else {
+                    FontFamily::Name("serif".into())
+                }
+            } else if family.contains("arial black") || family.contains("impact") {
+                FontFamily::Name("black".into())
+            } else if family.contains("verdana")
+                || family.contains("arial")
+                || family.contains("geneva")
+                || family.contains("sans")
+            {
+                if bold {
+                    FontFamily::Name("sans-bold".into())
+                } else {
+                    FontFamily::Name("sans".into())
+                }
+            } else if bold {
+                FontFamily::Name("ui-bold".into())
             } else {
-                FontFamily::Name("serif".into())
-            }
-        } else if family.contains("arial black") || family.contains("impact") {
-            FontFamily::Name("black".into())
-        } else if family.contains("verdana")
-            || family.contains("arial")
-            || family.contains("geneva")
-            || family.contains("sans")
-        {
-            if bold {
-                FontFamily::Name("sans-bold".into())
-            } else {
-                FontFamily::Name("sans".into())
-            }
-        } else if bold {
-            FontFamily::Name("ui-bold".into())
-        } else {
-            FontFamily::Proportional
-        };
+                FontFamily::Proportional
+            };
         FontId::new(size.max(4.0), fam)
     }
 
@@ -3220,19 +3352,15 @@ fn parse_rollovers(nodes: &[NNode]) -> (HashMap<usize, (String, usize)>, Vec<Str
                     for literal in quoted_strings(statement) {
                         if looks_like_image_path(&literal) {
                             let trigger = i;
-                            let image = match target
-                                .as_deref()
-                                .and_then(|id| ids.get(id).copied())
+                            let image = match target.as_deref().and_then(|id| ids.get(id).copied())
                             {
                                 Some(node_id) if nodes[node_id].tag.eq_ignore_ascii_case("img") => {
                                     node_id
                                 }
-                                Some(node_id) => {
-                                    match first_descendant(nodes, node_id, "img") {
-                                        Some(found) => found,
-                                        None => continue,
-                                    }
-                                }
+                                Some(node_id) => match first_descendant(nodes, node_id, "img") {
+                                    Some(found) => found,
+                                    None => continue,
+                                },
                                 None => {
                                     if nodes[i].tag.eq_ignore_ascii_case("img") {
                                         i
@@ -3412,15 +3540,32 @@ fn resolve_style(
             if let Some(v) = attr(node, "text") {
                 style.set("color", v);
             }
-            let margins = ["topmargin", "marginheight", "rightmargin", "bottommargin", "leftmargin", "marginwidth"];
+            let margins = [
+                "topmargin",
+                "marginheight",
+                "rightmargin",
+                "bottommargin",
+                "leftmargin",
+                "marginwidth",
+            ];
             if margins.iter().any(|m| attr(node, m).is_some()) {
-                let top = attr(node, "topmargin").or_else(|| attr(node, "marginheight")).unwrap_or("0");
+                let top = attr(node, "topmargin")
+                    .or_else(|| attr(node, "marginheight"))
+                    .unwrap_or("0");
                 let right = attr(node, "rightmargin").unwrap_or("0");
                 let bottom = attr(node, "bottommargin").unwrap_or("0");
-                let left = attr(node, "leftmargin").or_else(|| attr(node, "marginwidth")).unwrap_or("0");
+                let left = attr(node, "leftmargin")
+                    .or_else(|| attr(node, "marginwidth"))
+                    .unwrap_or("0");
                 style.set(
                     "margin",
-                    &format!("{} {} {} {}", css_attr_len(top), css_attr_len(right), css_attr_len(bottom), css_attr_len(left)),
+                    &format!(
+                        "{} {} {} {}",
+                        css_attr_len(top),
+                        css_attr_len(right),
+                        css_attr_len(bottom),
+                        css_attr_len(left)
+                    ),
                 );
             }
         } else if tag == "table" || tag == "td" || tag == "th" {
@@ -3482,10 +3627,7 @@ fn resolve_style(
     // Font sizes inherit as computed pixels. Resolving `em` here means nested
     // headings and labels keep their proportions no matter how deep they sit.
     if let Some(raw) = style.get("font-size").map(str::to_string) {
-        let parent_px = parent
-            .get("font-size")
-            .and_then(font_px)
-            .unwrap_or(16.0);
+        let parent_px = parent.get("font-size").and_then(font_px).unwrap_or(16.0);
         if let Some(px) = parse_len(&raw, parent_px, parent_px, 1000.0, 800.0) {
             style.set("font-size", &format!("{px}px"));
         }
@@ -3509,12 +3651,7 @@ pub(crate) fn selector_matches(nodes: &[NNode], id: usize, selector: &str) -> bo
     matches_selector(nodes, id, selector, &hover)
 }
 
-fn matches_selector(
-    nodes: &[NNode],
-    id: usize,
-    selector: &str,
-    hover: &HashSet<usize>,
-) -> bool {
+fn matches_selector(nodes: &[NNode], id: usize, selector: &str, hover: &HashSet<usize>) -> bool {
     for group in selector_groups(selector) {
         if matches_complex(nodes, id, group, hover) {
             return true;
@@ -3716,7 +3853,8 @@ fn matches_compound(nodes: &[NNode], id: usize, part: &str, hover: &HashSet<usiz
     let bytes = part.as_bytes();
     let mut i = 0usize;
     // Optional type selector at the start.
-    if i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'*' || bytes[i] == b'-') {
+    if i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'*' || bytes[i] == b'-')
+    {
         let start = i;
         while i < bytes.len()
             && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b'_')
@@ -3806,21 +3944,25 @@ fn matches_pseudo(
             matches!(nodes[id].tag.as_str(), "a" | "area" | "link")
                 && attr(&nodes[id], "href").is_some()
         }
-        "visited" | "active" | "focus" | "focus-within" | "focus-visible"
-        | "target" | "checked" | "disabled" | "enabled" | "required" | "optional" => false,
+        "visited" | "active" | "focus" | "focus-within" | "focus-visible" | "target"
+        | "checked" | "disabled" | "enabled" | "required" | "optional" => false,
         "root" => nodes[id].parent < 0,
         "first-child" => element_siblings(nodes, id).first().copied() == Some(id),
         "last-child" => element_siblings(nodes, id).last().copied() == Some(id),
         "only-child" => element_siblings(nodes, id).len() == 1,
-        "first-of-type" => element_siblings(nodes, id)
-            .into_iter()
-            .find(|c| nodes[*c].tag.eq_ignore_ascii_case(&nodes[id].tag))
-            == Some(id),
-        "last-of-type" => element_siblings(nodes, id)
-            .into_iter()
-            .filter(|c| nodes[*c].tag.eq_ignore_ascii_case(&nodes[id].tag))
-            .last()
-            == Some(id),
+        "first-of-type" => {
+            element_siblings(nodes, id)
+                .into_iter()
+                .find(|c| nodes[*c].tag.eq_ignore_ascii_case(&nodes[id].tag))
+                == Some(id)
+        }
+        "last-of-type" => {
+            element_siblings(nodes, id)
+                .into_iter()
+                .filter(|c| nodes[*c].tag.eq_ignore_ascii_case(&nodes[id].tag))
+                .last()
+                == Some(id)
+        }
         "nth-child" | "nth-of-type" => {
             let siblings: Vec<usize> = if name == "nth-of-type" {
                 element_siblings(nodes, id)
@@ -3987,7 +4129,11 @@ fn selector_specificity(selector: &str) -> u32 {
 
 fn ua_defaults(tag: &str) -> Vec<(&'static str, &'static str)> {
     match tag {
-        "body" => vec![("margin", "8px"), ("color", "#000000"), ("font-size", "16px")],
+        "body" => vec![
+            ("margin", "8px"),
+            ("color", "#000000"),
+            ("font-size", "16px"),
+        ],
         "h1" => vec![
             ("display", "block"),
             ("font-size", "2em"),
@@ -4008,7 +4154,11 @@ fn ua_defaults(tag: &str) -> Vec<(&'static str, &'static str)> {
         ],
         "p" => vec![("display", "block"), ("margin", "1em 0")],
         "div" => vec![("display", "block")],
-        "ul" => vec![("display", "block"), ("margin", "1em 0"), ("padding-left", "40px")],
+        "ul" => vec![
+            ("display", "block"),
+            ("margin", "1em 0"),
+            ("padding-left", "40px"),
+        ],
         "li" => vec![("display", "list-item")],
         "a" => vec![("color", "#0645ad"), ("text-decoration", "underline")],
         "b" | "strong" => vec![("font-weight", "bold")],
@@ -4054,10 +4204,7 @@ fn margin_is_auto(style: &Style, side: usize) -> bool {
 fn edges(style: &Style, key: &str) -> [f32; 4] {
     let mut out = [0.0; 4];
     if let Some(v) = style.get(key) {
-        let parts: Vec<f32> = v
-            .split_whitespace()
-            .map(parse_px)
-            .collect();
+        let parts: Vec<f32> = v.split_whitespace().map(parse_px).collect();
         match parts.len() {
             1 => out = [parts[0]; 4],
             2 => out = [parts[0], parts[1], parts[0], parts[1]],
@@ -4500,11 +4647,12 @@ pub(crate) fn linked_stylesheets(
     let mut from = 0usize;
     while let Some(p) = lower[from..].find("<link") {
         let tag_start = from + p;
-        let Some(gt) = lower[tag_start..].find('>') else { break };
+        let Some(gt) = lower[tag_start..].find('>') else {
+            break;
+        };
         let tag = &html[tag_start..tag_start + gt + 1];
         let tag_lower = &lower[tag_start..tag_start + gt + 1];
-        let is_css = tag_lower.contains("stylesheet")
-            || tag_lower.contains(".css");
+        let is_css = tag_lower.contains("stylesheet") || tag_lower.contains(".css");
         let href = attr_value(tag, "href");
         if is_css {
             if let Some(href) = href {
@@ -4532,15 +4680,23 @@ pub(crate) fn linked_stylesheets(
     let mut style_from = 0usize;
     while let Some(p) = lower[style_from..].find("<style") {
         let style_start = style_from + p;
-        let Some(gt) = lower[style_start..].find('>') else { break };
+        let Some(gt) = lower[style_start..].find('>') else {
+            break;
+        };
         let body_start = style_start + gt + 1;
-        let Some(close) = lower[body_start..].find("</style>") else { break };
+        let Some(close) = lower[body_start..].find("</style>") else {
+            break;
+        };
         let body = &html[body_start..body_start + close];
         let mut at = 0usize;
         let body_lower = body.to_ascii_lowercase();
         while let Some(ip) = body_lower[at..].find("@import") {
             let mut cursor = at + ip + "@import".len();
-            while body_lower.as_bytes().get(cursor).is_some_and(u8::is_ascii_whitespace) {
+            while body_lower
+                .as_bytes()
+                .get(cursor)
+                .is_some_and(u8::is_ascii_whitespace)
+            {
                 cursor += 1;
             }
             let rest = &body[cursor..];
@@ -4549,7 +4705,10 @@ pub(crate) fn linked_stylesheets(
             let (reference, consumed) = if let Some(after) = rest_trim.strip_prefix("url(") {
                 let inner = after.split(')').next().unwrap_or("");
                 let clean = inner.trim().trim_matches(['"', '\'']).trim();
-                (clean.to_string(), after.find(')').unwrap_or(after.len()) + 1)
+                (
+                    clean.to_string(),
+                    after.find(')').unwrap_or(after.len()) + 1,
+                )
             } else if let Some(stripped) = rest_trim.strip_prefix('"') {
                 let end = stripped.find('"').unwrap_or(stripped.len());
                 (stripped[..end].to_string(), end + 2)
@@ -4581,7 +4740,11 @@ fn resolve_local_asset(cleaned: &str, doc_path: Option<&Path>, root: &Path) -> O
         return p.is_file().then_some(p);
     }
     let sep = std::path::MAIN_SEPARATOR_STR;
-    let rel = PathBuf::from(cleaned.trim_start_matches(['/', '\\']).replace(['/', '\\'], sep));
+    let rel = PathBuf::from(
+        cleaned
+            .trim_start_matches(['/', '\\'])
+            .replace(['/', '\\'], sep),
+    );
     let mut candidates: Vec<PathBuf> = Vec::new();
     if PathBuf::from(cleaned).is_absolute() {
         candidates.push(PathBuf::from(cleaned.replace(['/', '\\'], sep)));
@@ -4629,7 +4792,11 @@ fn append_css_file(
         }
         let base = found.parent().unwrap_or(Path::new(""));
         let sep = std::path::MAIN_SEPARATOR_STR;
-        let rel = PathBuf::from(cleaned.trim_start_matches(['/', '\\']).replace(['/', '\\'], sep));
+        let rel = PathBuf::from(
+            cleaned
+                .trim_start_matches(['/', '\\'])
+                .replace(['/', '\\'], sep),
+        );
         let candidate = if PathBuf::from(&cleaned).is_absolute() {
             PathBuf::from(cleaned.replace(['/', '\\'], sep))
         } else {
@@ -4681,7 +4848,6 @@ fn css_imports(css: &str) -> Vec<String> {
     out
 }
 
-
 /// Pull an attribute's value out of a raw tag string, quote-aware.
 fn attr_value(tag: &str, name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
@@ -4690,7 +4856,10 @@ fn attr_value(tag: &str, name: &str) -> Option<String> {
         let at = from + p;
         // Guard against matching inside another attribute name.
         let before = lower[..at].chars().next_back();
-        if before.map(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_').unwrap_or(false) {
+        if before
+            .map(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            .unwrap_or(false)
+        {
             from = at + name.len();
             continue;
         }
@@ -4703,7 +4872,9 @@ fn attr_value(tag: &str, name: &str) -> Option<String> {
             return Some(rest[1..1 + end].to_string());
         }
         // Unquoted value: up to whitespace or '>'.
-        let end = rest.find([' ', '\t', '\r', '\n', '>']).unwrap_or(rest.len());
+        let end = rest
+            .find([' ', '\t', '\r', '\n', '>'])
+            .unwrap_or(rest.len());
         return Some(rest[..end].to_string());
     }
     None
@@ -4715,10 +4886,7 @@ fn background_url(style: &Style) -> Option<String> {
             if let Some(start) = v.find("url(") {
                 let rest = &v[start + 4..];
                 let inner = rest.split(')').next().unwrap_or("");
-                let cleaned = inner
-                    .trim()
-                    .trim_matches(|c| c == '"' || c == '\'')
-                    .trim();
+                let cleaned = inner.trim().trim_matches(|c| c == '"' || c == '\'').trim();
                 if !cleaned.is_empty() {
                     return Some(cleaned.to_string());
                 }
@@ -4925,10 +5093,17 @@ mod tests {
         let html = "<!DOCTYPE html>\n<html><head><style>\n:root{--ink:#222}\nbody{margin:0;font-family:Georgia}\n.hero{display:flex;padding:40px}\n</style></head>\n<body><div class=\"hero\"><h1>Title</h1><p>Body copy</p></div></body></html>";
         let tokens = dw_engine::api_tokens(html, 0);
         assert!(tokens.iter().any(|t| t.kind == "tag"));
-        assert!(tokens.iter().any(|t| t.kind == "prop"), "inline CSS is coloured");
+        assert!(
+            tokens.iter().any(|t| t.kind == "prop"),
+            "inline CSS is coloured"
+        );
         let (nodes, errors) = api_dom(html);
         assert!(errors.is_empty());
-        assert!(nodes.iter().any(|n| n.tag == "div" && attr(n, "class") == Some("hero")));
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.tag == "div" && attr(n, "class") == Some("hero"))
+        );
         assert!(nodes.iter().any(|n| n.tag == "h1"));
     }
 
@@ -4938,8 +5113,15 @@ mod tests {
 <html><head><title><?= $page_title ?></title></head>
 <body><div id="box">Hello</div><?php echo "<span>server only</span>"; ?><p>After</p></body></html>"#;
         let (nodes, _) = api_dom(html);
-        assert!(nodes.iter().any(|n| n.tag == "#php"), "PHP blocks stay in the tree");
-        assert!(nodes.iter().any(|n| n.tag == "div" && attr(n, "id") == Some("box")));
+        assert!(
+            nodes.iter().any(|n| n.tag == "#php"),
+            "PHP blocks stay in the tree"
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n.tag == "div" && attr(n, "id") == Some("box"))
+        );
         assert!(nodes.iter().any(|n| n.tag == "p"));
         assert!(
             !nodes.iter().any(|n| n.tag == "span"),
@@ -4947,7 +5129,13 @@ mod tests {
         );
         // The block carries the real byte span, so a click can select it in code.
         let block = nodes.iter().find(|n| n.tag == "#php").unwrap();
-        assert_eq!(&html[block.start..block.end].chars().take(5).collect::<String>(), "<?php");
+        assert_eq!(
+            &html[block.start..block.end]
+                .chars()
+                .take(5)
+                .collect::<String>(),
+            "<?php"
+        );
     }
 
     #[test]
@@ -4982,10 +5170,7 @@ mod tests {
     fn reads_background_image_urls() {
         let mut style = Style::default();
         style.set("background", "#fff url(\"Assets/hero.png\") no-repeat");
-        assert_eq!(
-            background_url(&style).as_deref(),
-            Some("Assets/hero.png")
-        );
+        assert_eq!(background_url(&style).as_deref(), Some("Assets/hero.png"));
     }
 
     #[test]
@@ -5023,8 +5208,15 @@ mod tests {
         let doc = image_candidates(&bases, "rooted.png");
         assert_eq!(doc[0], nested.join("rooted.png"));
         assert_eq!(doc[1], root.join("rooted.png"));
-        assert!(image_candidates(&bases, "rooted.png").iter().any(|p| p.is_file()));
-        assert_eq!(image_candidates(&bases, "local.png")[0], nested.join("local.png"));
+        assert!(
+            image_candidates(&bases, "rooted.png")
+                .iter()
+                .any(|p| p.is_file())
+        );
+        assert_eq!(
+            image_candidates(&bases, "local.png")[0],
+            nested.join("local.png")
+        );
         // Parent-relative references escape upward correctly.
         assert_eq!(
             image_candidates(&bases, "../local.png")[0],
@@ -5037,7 +5229,10 @@ mod tests {
             nested.join("my pic.png")
         );
         // file:// URLs become ordinary paths.
-        let file_url = format!("file:///{}", root.join("a.png").display().to_string().replace('\\', "/"));
+        let file_url = format!(
+            "file:///{}",
+            root.join("a.png").display().to_string().replace('\\', "/")
+        );
         let p = file_url_to_path(&file_url).expect("file url should parse");
         assert!(p.ends_with("a.png"));
         // Absolute Windows paths are kept as-is.
@@ -5065,8 +5260,14 @@ mod tests {
         assert_eq!(pair.0, "images/pic-over.gif");
         // The enclosing link is the hover trigger, not the picture itself.
         assert_eq!(nodes[pair.1].tag, "a");
-        assert_eq!(pairs.get(&by_id("dot")).map(|p| p.0.as_str()), Some("images/dot-over.png"));
-        assert_eq!(pairs.get(&by_id("self")).map(|p| p.0.as_str()), Some("images/self-over.jpg"));
+        assert_eq!(
+            pairs.get(&by_id("dot")).map(|p| p.0.as_str()),
+            Some("images/dot-over.png")
+        );
+        assert_eq!(
+            pairs.get(&by_id("self")).map(|p| p.0.as_str()),
+            Some("images/self-over.jpg")
+        );
         assert_eq!(preloads, vec!["images/pic-over.gif".to_string()]);
 
         let chain = hover_chain_for(&nodes, Some(pic));

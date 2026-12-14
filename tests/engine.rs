@@ -1,4 +1,7 @@
-use dw_engine::{api_css_props, api_dom, api_find, api_select_at, api_set_attr, api_set_text};
+use dw_engine::{
+    api_css_props, api_dom, api_find, api_select_at, api_set_attr, api_set_text,
+    api_style_class_media, api_style_class_set,
+};
 
 #[test]
 fn dom_preserves_nested_elements_and_byte_ranges() {
@@ -57,4 +60,80 @@ fn find_reports_byte_ranges_and_one_based_line_numbers() {
 
     assert_eq!(api_find(text, "hello", true), vec![(3, 8, 1), (9, 14, 2)]);
     assert!(api_find(text, "", true).is_empty());
+}
+
+#[test]
+fn class_first_style_writes_a_clean_rule_instead_of_inline_css() {
+    let html = "<html><head></head><body><div class=\"hero card\">Hi</div></body></html>";
+    let (nodes, _) = api_dom(html);
+    let hero = nodes
+        .iter()
+        .find(|node| {
+            node.attrs
+                .iter()
+                .any(|a| a.name == "class" && a.value == "hero card")
+        })
+        .expect("the sample element parses");
+
+    let edited = api_style_class_set(html, hero.id, "color", "#123456");
+    assert!(edited.contains("<style data-webcraft=\"classes\">"));
+    assert!(edited.contains(".hero {"));
+    assert!(edited.contains("color: #123456;"));
+    assert!(
+        !edited.contains("style=\"color"),
+        "no inline style is added"
+    );
+    // Byte spans around the element still point at the same source text.
+    let (nodes_after, _) = api_dom(&edited);
+    let again = nodes_after
+        .iter()
+        .find(|node| {
+            node.attrs
+                .iter()
+                .any(|a| a.name == "class" && a.value == "hero card")
+        })
+        .unwrap();
+    assert_eq!(
+        &edited[again.start..again.end],
+        "<div class=\"hero card\">Hi</div>"
+    );
+}
+
+#[test]
+fn classless_elements_fall_back_to_inline_styles() {
+    let html = "<body><p>Text</p></body>";
+    let (nodes, _) = api_dom(html);
+    let p = nodes.iter().find(|node| node.tag == "p").unwrap();
+    let edited = api_style_class_set(html, p.id, "margin", "0");
+    assert_eq!(edited, "<body><p style=\"margin: 0;\">Text</p></body>");
+}
+
+#[test]
+fn mobile_first_helpers_land_inside_a_media_query() {
+    let html = "<html><head></head><body><section class=\"grid\">x</section></body></html>";
+    let (nodes, _) = api_dom(html);
+    let grid = nodes.iter().find(|node| node.tag == "section").unwrap();
+    let edited = api_style_class_media(html, grid.id, "768px", "grid-template-columns", "1fr 1fr");
+    assert!(edited.contains("@media (min-width: 768px)"));
+    assert!(edited.contains(".grid {"));
+    assert!(edited.contains("grid-template-columns: 1fr 1fr;"));
+}
+
+#[test]
+fn jsp_and_coldfusion_blocks_stay_opaque() {
+    let html = "<html><body><% if (x) { %><p>Shown</p><% } %><cfif a GT 1><cfset b = 2></cfif><h1>Real</h1></body></html>";
+    let (nodes, errors) = api_dom(html);
+    assert!(
+        errors.is_empty(),
+        "server tags must not be parse errors: {errors:?}"
+    );
+    assert!(nodes.iter().any(|node| node.tag == "#server"));
+    assert!(nodes.iter().any(|node| node.tag == "p"));
+    assert!(nodes.iter().any(|node| node.tag == "h1"));
+    assert!(
+        !nodes
+            .iter()
+            .any(|node| node.tag == "cfif" || node.tag == "cfset"),
+        "ColdFusion tags never become HTML elements"
+    );
 }

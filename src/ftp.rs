@@ -167,7 +167,12 @@ impl FtpState {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() % 86_400)
                 .unwrap_or(0);
-            format!("{:02}:{:02}:{:02}", secs / 3600, (secs / 60) % 60, secs % 60)
+            format!(
+                "{:02}:{:02}:{:02}",
+                secs / 3600,
+                (secs / 60) % 60,
+                secs % 60
+            )
         };
         self.log.insert(0, format!("[{stamp}] {}", msg.into()));
         self.log.truncate(40);
@@ -227,7 +232,10 @@ impl FtpState {
     }
 
     fn remote_root_children(&mut self) -> Option<&mut Vec<RemoteNode>> {
-        self.remote_tree.as_mut().and_then(|t| t.first_mut()).map(|n| &mut n.children)
+        self.remote_tree
+            .as_mut()
+            .and_then(|t| t.first_mut())
+            .map(|n| &mut n.children)
     }
 
     pub fn upload_selected(&mut self) {
@@ -262,7 +270,12 @@ impl FtpState {
             return;
         }
         for p in &paths {
-            let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or(p).to_string();
+            let name = p
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or(p)
+                .to_string();
             self.queue.push(Transfer {
                 name,
                 dir: "download",
@@ -304,7 +317,12 @@ impl FtpState {
             return;
         }
         for p in &paths {
-            let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or(p).to_string();
+            let name = p
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or(p)
+                .to_string();
             if let Some(children) = self.remote_root_children() {
                 children.retain(|c| c.name != name);
             }
@@ -326,5 +344,3 @@ impl FtpState {
         self.log(format!("Created folder {name}"));
     }
 }
-
-

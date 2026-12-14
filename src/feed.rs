@@ -101,8 +101,8 @@ pub fn relative_url(root: &Path, path: &Path) -> String {
         }
         let piece = part.as_os_str().to_string_lossy().replace('\\', "/");
         for byte in piece.bytes() {
-            let keep = byte.is_ascii_alphanumeric()
-                || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/');
+            let keep =
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/');
             if keep {
                 text.push(byte as char);
             } else {
@@ -333,14 +333,11 @@ pub fn rfc2822(time: SystemTime) -> String {
     let rem = secs.rem_euclid(86_400);
     let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     let (year, month, day) = civil_from_days(days);
-    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
-        [days.rem_euclid(7) as usize];
+    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][days.rem_euclid(7) as usize];
     let month_name = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ][(month.saturating_sub(1)) as usize];
-    format!(
-        "{weekday}, {day:02} {month_name} {year} {hour:02}:{minute:02}:{second:02} GMT"
-    )
+    format!("{weekday}, {day:02} {month_name} {year} {hour:02}:{minute:02}:{second:02} GMT")
 }
 
 /// Howard Hinnant's civil-from-days algorithm.
@@ -381,8 +378,8 @@ pub fn build_feed(root: &Path, site_title: &str) -> Result<(String, Vec<FeedItem
                 None => "Untitled".into(),
             }
         });
-        let description = extract_description(&html)
-            .unwrap_or_else(|| format!("A page from {site_title}."));
+        let description =
+            extract_description(&html).unwrap_or_else(|| format!("A page from {site_title}."));
         items.push(FeedItem {
             title,
             description,
@@ -392,7 +389,11 @@ pub fn build_feed(root: &Path, site_title: &str) -> Result<(String, Vec<FeedItem
             modified,
         });
     }
-    items.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.link.cmp(&b.link)));
+    items.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.link.cmp(&b.link))
+    });
     items.truncate(50);
     if items.is_empty() {
         return Err("No HTML or PHP pages were found in this site.".into());
@@ -418,11 +419,16 @@ pub fn build_feed(root: &Path, site_title: &str) -> Result<(String, Vec<FeedItem
         xml_escape(&format!("Pages published in {site_title}."))
     ));
     xml.push_str("    <language>en-us</language>\n");
-    xml.push_str(&format!("    <lastBuildDate>{build_date}</lastBuildDate>\n"));
+    xml.push_str(&format!(
+        "    <lastBuildDate>{build_date}</lastBuildDate>\n"
+    ));
     xml.push_str("    <generator>WebCraft</generator>\n");
     for item in &items {
         xml.push_str("    <item>\n");
-        xml.push_str(&format!("      <title>{}</title>\n", xml_escape(&item.title)));
+        xml.push_str(&format!(
+            "      <title>{}</title>\n",
+            xml_escape(&item.title)
+        ));
         xml.push_str(&format!("      <link>{}</link>\n", xml_escape(&item.link)));
         xml.push_str(&format!(
             "      <description>{}</description>\n",
@@ -569,7 +575,10 @@ mod tests {
 
     #[test]
     fn escaped_xml_entities() {
-        assert_eq!(xml_escape("a & b < tag > \"q\" 's'"), "a &amp; b &lt; tag &gt; &quot;q&quot; &apos;s&apos;");
+        assert_eq!(
+            xml_escape("a & b < tag > \"q\" 's'"),
+            "a &amp; b &lt; tag &gt; &quot;q&quot; &apos;s&apos;"
+        );
     }
 
     #[test]
@@ -631,7 +640,11 @@ mod tests {
         .unwrap();
         fs::write(dir.join("notes.txt"), "not a page").unwrap();
         fs::create_dir_all(dir.join("node_modules")).unwrap();
-        fs::write(dir.join("node_modules").join("skip.html"), "<title>Skip</title>").unwrap();
+        fs::write(
+            dir.join("node_modules").join("skip.html"),
+            "<title>Skip</title>",
+        )
+        .unwrap();
 
         let (xml, items) = build_feed(&dir, "Test Studio").unwrap();
         assert_eq!(items.len(), 2);

@@ -8,7 +8,7 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, vec2,
 };
 
-use crate::{attr, code, preview, theme, App};
+use crate::{App, attr, code, preview, theme};
 
 /// Notice shown over a server-side page: the HTML half previews, but includes
 /// and echoes need a testing server. The short form is used on narrow panes.
@@ -21,24 +21,68 @@ impl App {
 
     pub fn code_pane(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0, theme::CODE_BG);
+        theme::vgrad(
+            ui.painter(),
+            full,
+            Color32::from_rgb(0x21, 0x24, 0x28),
+            Color32::from_rgb(0x1a, 0x1c, 0x1f),
+        );
+        // A short penumbra under the tab strip makes the source page feel
+        // recessed into the chrome instead of pasted onto it.
+        let lip = Rect::from_min_size(full.left_top(), Vec2::new(full.width(), 7.0));
+        for i in 0..6 {
+            let a = (26.0 * (1.0 - i as f32 / 6.0)) as u8;
+            ui.painter().line_segment(
+                [
+                    Pos2::new(lip.left(), lip.top() + i as f32 + 0.5),
+                    Pos2::new(lip.right(), lip.top() + i as f32 + 0.5),
+                ],
+                Stroke::new(1.0, Color32::from_black_alpha(a)),
+            );
+        }
         ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+        // Server-template badge: says which language the blocks belong to and
+        // that they are protected, without opening another panel.
+        let server_ctx = self
+            .tabs
+            .get(self.active)
+            .and_then(|t| crate::site::server_context(&t.path, &t.text));
+        if let Some((label, hint)) = server_ctx {
+            let (bar, resp) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 17.0), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(bar, 0, Color32::from_rgb(0x25, 0x28, 0x2e));
+            p.circle_filled(
+                Pos2::new(bar.left() + 9.0, bar.center().y),
+                2.6,
+                Color32::from_rgb(0x7f, 0xb0, 0x7a),
+            );
+            p.text(
+                Pos2::new(bar.left() + 16.0, bar.center().y),
+                Align2::LEFT_CENTER,
+                format!("{label} template · server blocks stay intact"),
+                FontId::proportional(9.0),
+                theme::TEXT_DIM,
+            );
+            p.line_segment(
+                [bar.left_bottom(), bar.right_bottom()],
+                Stroke::new(1.0, theme::BORDER),
+            );
+            resp.on_hover_text(hint);
+        }
 
         if self.goto_open {
             self.goto_bar(ui);
-            let (line, _) = ui.allocate_exact_size(
-                Vec2::new(ui.available_width(), 1.0),
-                Sense::hover(),
-            );
+            let (line, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(line, 0, theme::BORDER);
         }
 
         if self.find_open {
             self.find_bar(ui);
-            let (line, _) = ui.allocate_exact_size(
-                Vec2::new(ui.available_width(), 1.0),
-                Sense::hover(),
-            );
+            let (line, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(line, 0, theme::BORDER);
         }
 
@@ -52,7 +96,8 @@ impl App {
             let byte = crate::char_to_byte(&text, caret_char);
             let mut word_start = byte;
             let bytes = text.as_bytes();
-            let is_name = |b: u8| (b as char).is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':';
+            let is_name =
+                |b: u8| (b as char).is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':';
             while word_start > 0 && is_name(bytes[word_start - 1]) {
                 word_start -= 1;
             }
@@ -63,18 +108,25 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
                         ui.add_space(6.0);
-                        ui.label(
-                            RichText::new("suggest:")
-                                .size(9.0)
-                                .color(theme::TEXT_FAINT),
-                        );
+                        ui.label(RichText::new("suggest:").size(9.0).color(theme::TEXT_FAINT));
                         for item in items.iter().take(9) {
-                            if ui
-                                .add(egui::Button::new(RichText::new(item).monospace().size(9.5)))
-                                .clicked()
-                            {
+                            let first = item.lines().next().unwrap_or(item.as_str());
+                            let label: String = first.chars().take(28).collect();
+                            let resp = ui.add(egui::Button::new(
+                                RichText::new(label).monospace().size(9.5),
+                            ));
+                            if resp.clicked() {
+                                // A snippet may carry its own leading "<"; drop
+                                // the one already typed so it is not doubled.
+                                let mut start = word_start;
+                                if item.starts_with('<')
+                                    && start > 0
+                                    && text.as_bytes()[start - 1] == b'<'
+                                {
+                                    start -= 1;
+                                }
                                 let mut new_text = String::with_capacity(text.len() + item.len());
-                                new_text.push_str(&text[..word_start]);
+                                new_text.push_str(&text[..start]);
                                 new_text.push_str(item);
                                 new_text.push_str(&text[byte..]);
                                 let i = self.active;
@@ -85,6 +137,7 @@ impl App {
                                     self.reload();
                                 }
                             }
+                            resp.on_hover_text(item.as_str());
                         }
                     });
                 }
@@ -123,7 +176,26 @@ impl App {
         let reveal = self.reveal.take();
         let scroll_line = self.scroll_line.take();
 
+        // Keep a persistent wash behind the selected element's opening tag.
+        // It is derived from the current selection rather than `reveal`, so it
+        // survives focus changes and still shows after switching back to Code.
+        let highlight = if kind == 0 && self.preview_index() == Some(idx) {
+            self.selected
+                .and_then(|id| self.dom.get(id))
+                .map(|node| (node.start, node.open_end.max(node.start + 1)))
+                .filter(|(start, end)| end > start && *end <= self.tabs[idx].text.len())
+        } else {
+            None
+        };
+
         let mut text = std::mem::take(&mut self.tabs[idx].text);
+        let triggers: Vec<String> = self
+            .snippets
+            .items
+            .iter()
+            .map(|s| s.trigger.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
         let info = code::code_editor(
             ui,
             &mut text,
@@ -131,11 +203,17 @@ impl App {
             reveal,
             scroll_line,
             self.prefs.opts.php_syntax,
+            highlight,
+            &triggers,
         );
         self.tabs[idx].text = text;
         self.tabs[idx].tokens = tokens;
         self.caret = (info.line, info.col);
-        self.last_caret_char = info.caret;
+        let mut caret_out = info.caret;
+        if info.expand && self.expand_snippet_trigger(info.caret) {
+            caret_out = self.last_caret_char;
+        }
+        self.last_caret_char = caret_out;
 
         if info.changed {
             self.tabs[idx].tokens_stale = true;
@@ -177,11 +255,7 @@ impl App {
             .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(
-                        RichText::new("Find")
-                            .size(10.0)
-                            .color(theme::TEXT_DIM),
-                    );
+                    ui.label(RichText::new("Find").size(10.0).color(theme::TEXT_DIM));
                     let resp = ui.add(
                         TextEdit::singleline(&mut self.find_text)
                             .hint_text("Search this document")
@@ -221,25 +295,30 @@ impl App {
                                 .color(Color32::from_rgb(0xd8, 0xb4, 0x5d)),
                         );
                     }
-                    if ui.add(egui::Button::new(RichText::new("‹").size(13.0)).frame(false)).clicked() {
+                    if ui
+                        .add(egui::Button::new(RichText::new("‹").size(13.0)).frame(false))
+                        .clicked()
+                    {
                         prev = true;
                     }
-                    if ui.add(egui::Button::new(RichText::new("›").size(13.0)).frame(false)).clicked() {
+                    if ui
+                        .add(egui::Button::new(RichText::new("›").size(13.0)).frame(false))
+                        .clicked()
+                    {
                         next = true;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("x").size(11.0)).frame(false)).clicked() {
+                        if ui
+                            .add(egui::Button::new(RichText::new("x").size(11.0)).frame(false))
+                            .clicked()
+                        {
                             close = true;
                         }
                     });
                 });
                 ui.add_space(3.0);
                 ui.horizontal_centered(|ui| {
-                    ui.label(
-                        RichText::new("Replace")
-                            .size(10.0)
-                            .color(theme::TEXT_DIM),
-                    );
+                    ui.label(RichText::new("Replace").size(10.0).color(theme::TEXT_DIM));
                     let resp = ui.add(
                         TextEdit::singleline(&mut self.replace_text)
                             .hint_text("Replace with…")
@@ -295,7 +374,11 @@ impl App {
             .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("Go to line").size(10.0).color(theme::TEXT_DIM));
+                    ui.label(
+                        RichText::new("Go to line")
+                            .size(10.0)
+                            .color(theme::TEXT_DIM),
+                    );
                     let resp = ui.add(
                         TextEdit::singleline(&mut self.goto_text)
                             .hint_text("line number")
@@ -335,7 +418,11 @@ impl App {
                 self.toast(format!("Type a line number between 1 and {lines}"));
             } else {
                 let target = target.clamp(1, lines);
-                let text = self.tabs.get(self.active).map(|t| t.text.clone()).unwrap_or_default();
+                let text = self
+                    .tabs
+                    .get(self.active)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default();
                 let start = text
                     .lines()
                     .take(target - 1)
@@ -365,7 +452,16 @@ impl App {
         // ------------------------------------------------------------- header
         let (head, _) = ui.allocate_exact_size(Vec2::new(width, 27.0), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(head, 0, theme::PANEL);
+        theme::vgrad(
+            p,
+            head,
+            Color32::from_rgb(0x34, 0x37, 0x3c),
+            Color32::from_rgb(0x28, 0x2a, 0x2f),
+        );
+        p.line_segment(
+            [head.left_top(), head.right_top()],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
+        );
         p.line_segment(
             [head.left_bottom(), head.right_bottom()],
             Stroke::new(1.0, theme::BORDER),
@@ -373,12 +469,20 @@ impl App {
         p.circle_filled(
             Pos2::new(head.left() + 12.0, head.center().y),
             3.2,
-            if self.live_mode { Color32::from_rgb(0x8a, 0xb4, 0xd8) } else { Color32::from_rgb(0x63, 0xc2, 0x55) },
+            if self.live_mode {
+                Color32::from_rgb(0x8a, 0xb4, 0xd8)
+            } else {
+                Color32::from_rgb(0x63, 0xc2, 0x55)
+            },
         );
         p.text(
             Pos2::new(head.left() + 20.0, head.center().y),
             Align2::LEFT_CENTER,
-            if self.live_mode { "LIVE VIEW" } else { "LIVE VIEW · INSPECT" },
+            if self.live_mode {
+                "LIVE VIEW"
+            } else {
+                "LIVE VIEW · INSPECT"
+            },
             FontId::proportional(9.0),
             Color32::from_rgb(0x9d, 0xcf, 0x94),
         );
@@ -390,23 +494,40 @@ impl App {
         let inspect_resp = ui.interact(inspect, Id::new("dw_inspect_toggle"), Sense::click());
         let inspect_on = !self.live_mode;
         if inspect_on {
-            p.rect_filled(inspect, 2, theme::ACCENT);
-        } else if inspect_resp.hovered() {
-            p.rect_filled(inspect, 2, theme::HOVER_ROW);
+            theme::raised(
+                p,
+                inspect,
+                3,
+                Color32::from_rgb(0x3f, 0x7d, 0xb4),
+                Color32::from_rgb(0x24, 0x4c, 0x6e),
+                80,
+            );
+        } else {
+            theme::sunken(p, inspect, 3, Color32::from_rgb(0x26, 0x28, 0x2c));
         }
-        p.rect_stroke(inspect, 2, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+        if inspect_resp.hovered() {
+            p.rect_stroke(
+                inspect,
+                3,
+                Stroke::new(1.0, Color32::from_rgb(0x5a, 0x60, 0x69)),
+                StrokeKind::Inside,
+            );
+        }
         p.text(
             inspect.center(),
             Align2::CENTER_CENTER,
             "Inspect",
             FontId::proportional(9.0),
-            if inspect_on { Color32::WHITE } else { theme::TEXT_DIM },
+            if inspect_on {
+                Color32::WHITE
+            } else {
+                theme::TEXT_DIM
+            },
         );
         if inspect_resp.clicked() {
             self.live_mode = !self.live_mode;
         }
         inspect_resp.on_hover_text("Inspect element (Alt+F12)");
-
 
         let mut x = head.right() - 8.0;
         let right_text = format!("{:.0}%", self.preview_scale * 100.0);
@@ -420,25 +541,82 @@ impl App {
         );
         x -= scale_w + 6.0;
         // Preview-in-browser button (drawn icon: a box with a diagonal arrow).
-        let browser = Rect::from_center_size(Pos2::new(x - 10.0, head.center().y), Vec2::new(20.0, 18.0));
+        let browser =
+            Rect::from_center_size(Pos2::new(x - 10.0, head.center().y), Vec2::new(20.0, 18.0));
         let browser_resp = ui.interact(browser, Id::new("dw_browser_button"), Sense::click());
         if browser_resp.hovered() {
             p.rect_filled(browser, 2, theme::HOVER_ROW);
         }
         let bp = browser.center();
-        p.line_segment([Pos2::new(bp.x - 4.0, bp.y + 3.0), Pos2::new(bp.x + 3.0, bp.y - 4.0)], Stroke::new(1.3, if browser_resp.hovered() { theme::TEXT } else { theme::TEXT_DIM }));
-        p.line_segment([Pos2::new(bp.x + 0.4, bp.y - 4.6), Pos2::new(bp.x + 3.5, bp.y - 4.6)], Stroke::new(1.3, if browser_resp.hovered() { theme::TEXT } else { theme::TEXT_DIM }));
-        p.line_segment([Pos2::new(bp.x + 4.0, bp.y - 0.5), Pos2::new(bp.x + 4.0, bp.y + 4.0)], Stroke::new(1.3, if browser_resp.hovered() { theme::TEXT } else { theme::TEXT_DIM }));
-        p.line_segment([Pos2::new(bp.x + 4.0, bp.y + 4.0), Pos2::new(bp.x, bp.y + 4.0)], Stroke::new(1.3, if browser_resp.hovered() { theme::TEXT } else { theme::TEXT_DIM }));
+        p.line_segment(
+            [
+                Pos2::new(bp.x - 4.0, bp.y + 3.0),
+                Pos2::new(bp.x + 3.0, bp.y - 4.0),
+            ],
+            Stroke::new(
+                1.3,
+                if browser_resp.hovered() {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_DIM
+                },
+            ),
+        );
+        p.line_segment(
+            [
+                Pos2::new(bp.x + 0.4, bp.y - 4.6),
+                Pos2::new(bp.x + 3.5, bp.y - 4.6),
+            ],
+            Stroke::new(
+                1.3,
+                if browser_resp.hovered() {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_DIM
+                },
+            ),
+        );
+        p.line_segment(
+            [
+                Pos2::new(bp.x + 4.0, bp.y - 0.5),
+                Pos2::new(bp.x + 4.0, bp.y + 4.0),
+            ],
+            Stroke::new(
+                1.3,
+                if browser_resp.hovered() {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_DIM
+                },
+            ),
+        );
+        p.line_segment(
+            [
+                Pos2::new(bp.x + 4.0, bp.y + 4.0),
+                Pos2::new(bp.x, bp.y + 4.0),
+            ],
+            Stroke::new(
+                1.3,
+                if browser_resp.hovered() {
+                    theme::TEXT
+                } else {
+                    theme::TEXT_DIM
+                },
+            ),
+        );
         if browser_resp.clicked() {
             self.open_browser();
         }
         browser_resp.on_hover_text("Preview in Browser (F12)");
         x -= 26.0;
-        let refresh = Rect::from_center_size(Pos2::new(x - 24.0, head.center().y), Vec2::new(48.0, 18.0));
+        let refresh =
+            Rect::from_center_size(Pos2::new(x - 24.0, head.center().y), Vec2::new(48.0, 18.0));
         x -= 52.0;
         let device_w = 118.0;
-        let device = Rect::from_min_size(Pos2::new(x - device_w, head.top() + 3.0), Vec2::new(device_w, 21.0));
+        let device = Rect::from_min_size(
+            Pos2::new(x - device_w, head.top() + 3.0),
+            Vec2::new(device_w, 21.0),
+        );
         let resp = ui.interact(refresh, Id::new("dw_preview_refresh"), Sense::click());
         if resp.hovered() {
             p.rect_filled(refresh, 2, theme::HOVER_ROW);
@@ -448,7 +626,11 @@ impl App {
             Align2::CENTER_CENTER,
             "Refresh",
             FontId::proportional(9.5),
-            if resp.hovered() { theme::TEXT } else { theme::TEXT_DIM },
+            if resp.hovered() {
+                theme::TEXT
+            } else {
+                theme::TEXT_DIM
+            },
         );
         if resp.clicked() {
             self.reload();
@@ -463,16 +645,27 @@ impl App {
             let active = self.device == i as u8;
             let resp = ui.interact(r, Id::new(("dw_device", i)), Sense::click());
             if active {
-                p.rect_filled(r, 2, theme::ACCENT);
+                theme::raised(
+                    p,
+                    r,
+                    3,
+                    Color32::from_rgb(0x3f, 0x7d, 0xb4),
+                    Color32::from_rgb(0x24, 0x4c, 0x6e),
+                    80,
+                );
             } else if resp.hovered() {
-                p.rect_filled(r, 2, theme::HOVER_ROW);
+                p.rect_filled(r, 3, Color32::from_rgb(0x43, 0x47, 0x4e));
             }
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
                 *label,
                 FontId::proportional(9.0),
-                if active { Color32::WHITE } else { theme::TEXT_DIM },
+                if active {
+                    Color32::WHITE
+                } else {
+                    theme::TEXT_DIM
+                },
             );
             if resp.clicked() {
                 self.set_device(i as u8);
@@ -623,8 +816,10 @@ impl App {
             let mut left_r = None;
             let mut canvas_r = None;
             ui.horizontal(|ui| {
-                let (left_rect, left_resp) = ui.allocate_exact_size(Vec2::new(18.0, row2_h), Sense::click_and_drag());
-                let (canvas_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row2_h), Sense::hover());
+                let (left_rect, left_resp) =
+                    ui.allocate_exact_size(Vec2::new(18.0, row2_h), Sense::click_and_drag());
+                let (canvas_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), row2_h), Sense::hover());
                 left_r = Some((left_rect, left_resp));
                 canvas_r = Some(canvas_rect);
             });
@@ -639,7 +834,7 @@ impl App {
         };
 
         let area = canvas_area;
-        let html = self.preview_html();
+        let html = self.preview_render_html();
         let css = self.composite_css();
         let doc_path = self
             .preview_index()
@@ -655,7 +850,11 @@ impl App {
         let layout_grid = self.layout_grid;
         let user_zoom = self.zoom;
         let viewport_w = self.device_viewport();
-        let guides = if self.rulers { self.guides.clone() } else { Vec::new() };
+        let guides = if self.rulers {
+            self.guides.clone()
+        } else {
+            Vec::new()
+        };
         let snap_guides = self.snap_to_guides;
         let guides_visible = self.rulers;
         let result = preview::show(
@@ -715,8 +914,14 @@ impl App {
         if let Some(commit) = result.resize_commit {
             let target = commit.node;
             let html = self.html_text();
-            let mut html = dw_engine::api_style_set(&html, target, "width", &format!("{:.0}px", commit.width));
-            html = dw_engine::api_style_set(&html, target, "height", &format!("{:.0}px", commit.height));
+            let mut html =
+                dw_engine::api_style_set(&html, target, "width", &format!("{:.0}px", commit.width));
+            html = dw_engine::api_style_set(
+                &html,
+                target,
+                "height",
+                &format!("{:.0}px", commit.height),
+            );
             if let Some(left) = commit.left {
                 html = dw_engine::api_style_set(&html, target, "left", &format!("{left:.0}px"));
             }
@@ -725,7 +930,10 @@ impl App {
             }
             self.set_html(html);
             self.load_position_buffers(target);
-            self.toast(format!("Resized to {:.0} × {:.0}", commit.width, commit.height));
+            self.toast(format!(
+                "Resized to {:.0} × {:.0}",
+                commit.width, commit.height
+            ));
         }
 
         if let Some(node) = result.drag_started {
@@ -827,8 +1035,12 @@ impl App {
                     self.guide_drag = None;
                 } else if let Some(p) = pointer {
                     if let Some(g) = self.guides.get_mut(idx) {
-                        g.0 = (((if g.1 { (p.x - origin.x) / scale } else { (p.y - origin.y) / scale }))
-                            .max(0.0));
+                        g.0 = (if g.1 {
+                            (p.x - origin.x) / scale
+                        } else {
+                            (p.y - origin.y) / scale
+                        })
+                        .max(0.0);
                     }
                     if release {
                         if over_strip {
@@ -848,18 +1060,28 @@ impl App {
                 if esc {
                     self.guide_draft = None;
                 } else if let Some(p) = pointer {
-                    let page = ((if vertical { (p.x - origin.x) / scale } else { (p.y - origin.y) / scale }))
-                        .max(0.0)
-                        .round();
+                    let page = (if vertical {
+                        (p.x - origin.x) / scale
+                    } else {
+                        (p.y - origin.y) / scale
+                    })
+                    .max(0.0)
+                    .round();
                     if !over_strip && area.contains(p) {
                         let p_line = ui.painter();
                         let color = Color32::from_rgb(0xe0, 0x40, 0xa0);
                         if vertical {
                             let x = origin.x + page * scale;
-                            p_line.line_segment([Pos2::new(x, area.top()), Pos2::new(x, area.bottom())], Stroke::new(1.0, color));
+                            p_line.line_segment(
+                                [Pos2::new(x, area.top()), Pos2::new(x, area.bottom())],
+                                Stroke::new(1.0, color),
+                            );
                         } else {
                             let y = origin.y + page * scale;
-                            p_line.line_segment([Pos2::new(area.left(), y), Pos2::new(area.right(), y)], Stroke::new(1.0, color));
+                            p_line.line_segment(
+                                [Pos2::new(area.left(), y), Pos2::new(area.right(), y)],
+                                Stroke::new(1.0, color),
+                            );
                         }
                     }
                     if release {
@@ -889,12 +1111,18 @@ impl App {
                 if *vertical {
                     let x = origin.x + g * scale;
                     if x >= area.left() && x <= area.right() {
-                        p.line_segment([Pos2::new(x, area.top()), Pos2::new(x, area.bottom())], Stroke::new(1.0, guide_color));
+                        p.line_segment(
+                            [Pos2::new(x, area.top()), Pos2::new(x, area.bottom())],
+                            Stroke::new(1.0, guide_color),
+                        );
                     }
                 } else {
                     let y = origin.y + g * scale;
                     if y >= area.top() && y <= area.bottom() {
-                        p.line_segment([Pos2::new(area.left(), y), Pos2::new(area.right(), y)], Stroke::new(1.0, guide_color));
+                        p.line_segment(
+                            [Pos2::new(area.left(), y), Pos2::new(area.right(), y)],
+                            Stroke::new(1.0, guide_color),
+                        );
                     }
                 }
             }
@@ -903,19 +1131,39 @@ impl App {
             let tick_color = theme::TEXT_FAINT;
             if let Some(c) = corner {
                 p.rect_filled(c, 0, theme::PANEL);
-                p.line_segment([c.right_top(), c.right_bottom()], Stroke::new(1.0, theme::BORDER));
-                p.line_segment([c.left_bottom(), c.right_bottom()], Stroke::new(1.0, theme::BORDER));
+                p.line_segment(
+                    [c.right_top(), c.right_bottom()],
+                    Stroke::new(1.0, theme::BORDER),
+                );
+                p.line_segment(
+                    [c.left_bottom(), c.right_bottom()],
+                    Stroke::new(1.0, theme::BORDER),
+                );
             }
             if let Some((strip, _)) = &top_strip {
-                p.rect_filled(*strip, 0, theme::PANEL_ALT);
-                p.line_segment([strip.left_bottom(), strip.right_bottom()], Stroke::new(1.0, theme::BORDER));
+                theme::vgrad(
+                    p,
+                    *strip,
+                    Color32::from_rgb(0x2f, 0x32, 0x37),
+                    Color32::from_rgb(0x24, 0x26, 0x2b),
+                );
+                p.line_segment(
+                    [strip.left_bottom(), strip.right_bottom()],
+                    Stroke::new(1.0, theme::BORDER),
+                );
                 let mut page = ((0.0 - origin.x) / scale / step).floor().max(0.0) * step;
                 let mut guard = 0;
                 while origin.x + page * scale < strip.right() && guard < 400 {
                     let x = origin.x + page * scale;
                     let major = true;
                     let h = if major { 7.0 } else { 4.0 };
-                    p.line_segment([Pos2::new(x, strip.bottom() - h), Pos2::new(x, strip.bottom())], Stroke::new(1.0, tick_color));
+                    p.line_segment(
+                        [
+                            Pos2::new(x, strip.bottom() - h),
+                            Pos2::new(x, strip.bottom()),
+                        ],
+                        Stroke::new(1.0, tick_color),
+                    );
                     p.text(
                         Pos2::new(x + 1.0, strip.top() + 3.0),
                         Align2::LEFT_TOP,
@@ -928,13 +1176,27 @@ impl App {
                 }
             }
             if let Some((strip, _)) = &left_strip {
-                p.rect_filled(*strip, 0, theme::PANEL_ALT);
-                p.line_segment([strip.right_top(), strip.right_bottom()], Stroke::new(1.0, theme::BORDER));
+                theme::vgrad(
+                    p,
+                    *strip,
+                    Color32::from_rgb(0x2f, 0x32, 0x37),
+                    Color32::from_rgb(0x24, 0x26, 0x2b),
+                );
+                p.line_segment(
+                    [strip.right_top(), strip.right_bottom()],
+                    Stroke::new(1.0, theme::BORDER),
+                );
                 let mut page = ((0.0 - origin.y) / scale / step).floor().max(0.0) * step;
                 let mut guard = 0;
                 while origin.y + page * scale < strip.bottom() && guard < 400 {
                     let y = origin.y + page * scale;
-                    p.line_segment([Pos2::new(strip.right() - 7.0, y), Pos2::new(strip.right(), y)], Stroke::new(1.0, tick_color));
+                    p.line_segment(
+                        [
+                            Pos2::new(strip.right() - 7.0, y),
+                            Pos2::new(strip.right(), y),
+                        ],
+                        Stroke::new(1.0, tick_color),
+                    );
                     p.text(
                         Pos2::new(strip.left() + 2.0, y + 1.0),
                         Align2::LEFT_TOP,
@@ -963,7 +1225,9 @@ impl App {
                         self.guides.push((page, true));
                     }
                 }
-                resp.on_hover_text("Drag onto the page to add a vertical guide (click toggles one)");
+                resp.on_hover_text(
+                    "Drag onto the page to add a vertical guide (click toggles one)",
+                );
             }
             if let Some((_, resp)) = left_strip {
                 if resp.drag_started() {
@@ -981,7 +1245,9 @@ impl App {
                         self.guides.push((page, false));
                     }
                 }
-                resp.on_hover_text("Drag onto the page to add a horizontal guide (click toggles one)");
+                resp.on_hover_text(
+                    "Drag onto the page to add a horizontal guide (click toggles one)",
+                );
             }
         }
 
@@ -991,7 +1257,11 @@ impl App {
             && ui.rect_contains_pointer(area)
             && ui.ctx().memory(|m| m.focused().is_none())
         {
-            let step = if ui.input(|i| i.modifiers.shift) { 10.0 } else { 1.0 };
+            let step = if ui.input(|i| i.modifiers.shift) {
+                10.0
+            } else {
+                1.0
+            };
             let (mut dx, mut dy) = (0.0, 0.0);
             ui.input(|i| {
                 if i.key_pressed(egui::Key::ArrowLeft) {
@@ -1017,10 +1287,22 @@ impl App {
         // ------------------------------------------------------------- footer
         let (foot, _) = ui.allocate_exact_size(Vec2::new(width, footer_h), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(foot, 0, theme::PANEL);
+        theme::vgrad(
+            p,
+            foot,
+            Color32::from_rgb(0x30, 0x33, 0x38),
+            Color32::from_rgb(0x26, 0x28, 0x2c),
+        );
         p.line_segment(
             [foot.left_top(), foot.right_top()],
             Stroke::new(1.0, theme::BORDER),
+        );
+        p.line_segment(
+            [
+                Pos2::new(foot.left(), foot.top() + 1.0),
+                Pos2::new(foot.right(), foot.top() + 1.0),
+            ],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
         );
         // Two fixed zones: zoom/guides on the left, file readouts on the
         // right. Reserving the right-hand width up front keeps the clusters
@@ -1114,22 +1396,54 @@ impl App {
                 ui.spacing_mut().button_padding = Vec2::new(4.0, 1.0);
                 if width >= 640.0 {
                     ui.label(
-                        RichText::new(format!("{:.0} × {:.0}", self.preview_page.0, self.preview_page.1))
-                            .size(8.5)
-                            .color(theme::TEXT_FAINT)
-                            .monospace(),
+                        RichText::new(format!(
+                            "{:.0} × {:.0}",
+                            self.preview_page.0, self.preview_page.1
+                        ))
+                        .size(8.5)
+                        .color(theme::TEXT_FAINT)
+                        .monospace(),
                     );
-                    let weight_kb = self.tabs.iter().map(|t| t.text.len()).sum::<usize>() as f32 / 1024.0;
-                    ui.label(RichText::new(format!("{weight_kb:.1} KB")).size(8.5).color(theme::TEXT_FAINT));
+                    let weight_kb =
+                        self.tabs.iter().map(|t| t.text.len()).sum::<usize>() as f32 / 1024.0;
+                    ui.label(
+                        RichText::new(format!("{weight_kb:.1} KB"))
+                            .size(8.5)
+                            .color(theme::TEXT_FAINT),
+                    );
                     ui.label(RichText::new("UTF-8").size(8.5).color(theme::TEXT_FAINT));
                 }
-                if ui.add(egui::Button::new(RichText::new("Lint").size(9.0)).frame(false))
+                if self.php_page_path().is_some() {
+                    let notes = self.php_preview_notices();
+                    let (label, color) = if notes.is_empty() {
+                        (
+                            "PHP preview".to_string(),
+                            Color32::from_rgb(0x7f, 0xc0, 0x86),
+                        )
+                    } else {
+                        (
+                            format!(
+                                "PHP preview · {} note{}",
+                                notes.len(),
+                                if notes.len() == 1 { "" } else { "s" }
+                            ),
+                            Color32::from_rgb(0xd8, 0xb0, 0x6a),
+                        )
+                    };
+                    let resp = ui.label(RichText::new(label).size(9.0).color(color));
+                    if !notes.is_empty() {
+                        resp.on_hover_text(notes.join("\n"));
+                    }
+                }
+                if ui
+                    .add(egui::Button::new(RichText::new("Lint").size(9.0)).frame(false))
                     .on_hover_text("Check the markup")
                     .clicked()
                 {
                     self.run_lint();
                 }
-                if ui.add(egui::Button::new(RichText::new("Full").size(9.0)).frame(false))
+                if ui
+                    .add(egui::Button::new(RichText::new("Full").size(9.0)).frame(false))
                     .on_hover_text("Toggle fullscreen design view (F11)")
                     .clicked()
                 {
@@ -1178,13 +1492,15 @@ impl App {
                         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                             cancel = true;
                         }
-                        if ui.input(|i| {
-                            i.key_pressed(egui::Key::Enter)
-                                && (i.modifiers.ctrl || i.modifiers.command)
-                        }) {
+                        // Enter finishes the edit; Shift+Enter keeps a line
+                        // break, the way a paragraph and a soft break behave.
+                        if ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift) {
                             commit = true;
+                            while edit.text.ends_with('\n') {
+                                edit.text.pop();
+                            }
                         }
-                        if resp.lost_focus() && !first && !cancel {
+                        if resp.lost_focus() && !first && !cancel && !commit {
                             commit = true;
                         }
                     });
@@ -1210,6 +1526,24 @@ impl App {
     pub fn right_panel(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         let height = ui.available_height();
+        let full = ui.max_rect();
+        theme::vgrad(
+            ui.painter(),
+            full,
+            Color32::from_rgb(0x2a, 0x2c, 0x31),
+            Color32::from_rgb(0x24, 0x26, 0x2a),
+        );
+        ui.painter().line_segment(
+            [full.left_top(), full.left_bottom()],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
+        );
+        ui.painter().line_segment(
+            [
+                Pos2::new(full.left() + 1.0, full.top()),
+                Pos2::new(full.left() + 1.0, full.bottom()),
+            ],
+            Stroke::new(1.0, Color32::from_black_alpha(80)),
+        );
 
         let top_h = if self.show_files {
             (height * self.panel_split).clamp(80.0, (height - 50.0).max(80.0))
@@ -1243,14 +1577,27 @@ impl App {
             let p = ui.painter();
             if resp.hovered() || resp.dragged() {
                 p.rect_filled(strip, 0, theme::HOVER_ROW);
+                p.line_segment(
+                    [strip.left_top(), strip.right_top()],
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+                );
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
             }
+            // Three short grip dots in the middle read as a grab handle.
+            for k in 0..3 {
+                p.circle_filled(
+                    Pos2::new(strip.center().x - 8.0 + k as f32 * 8.0, strip.center().y),
+                    1.4,
+                    if resp.hovered() || resp.dragged() {
+                        theme::TEXT
+                    } else {
+                        Color32::from_rgb(0x55, 0x59, 0x61)
+                    },
+                );
+            }
             p.line_segment(
-                [
-                    Pos2::new(strip.left() + 40.0, strip.center().y),
-                    Pos2::new(strip.right() - 40.0, strip.center().y),
-                ],
-                Stroke::new(1.0, theme::BORDER),
+                [strip.left_bottom(), strip.right_bottom()],
+                Stroke::new(1.0, Color32::from_black_alpha(60)),
             );
             if resp.dragged() {
                 let dy = ui.input(|i| i.pointer.delta().y);
@@ -1308,7 +1655,16 @@ impl App {
     ) {
         let rect = ui.max_rect();
         let p = ui.painter().clone();
-        p.rect_filled(rect, 0, theme::PANEL);
+        theme::vgrad(
+            &p,
+            rect,
+            Color32::from_rgb(0x33, 0x36, 0x3b),
+            Color32::from_rgb(0x28, 0x2a, 0x2f),
+        );
+        p.line_segment(
+            [rect.left_top(), rect.right_top()],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
+        );
         p.line_segment(
             [rect.left_bottom(), rect.right_bottom()],
             Stroke::new(1.0, theme::BORDER),
@@ -1333,12 +1689,37 @@ impl App {
                 }
             }
             let clicked = resp.clicked();
-            let resp = resp.on_hover_text("Click to show · drag off the bar to tear off as a floating panel");
+            let resp = resp
+                .on_hover_text("Click to show · drag off the bar to tear off as a floating panel");
             if i as u8 == *selected {
+                // The selected dock tab stands a little proud: a lighter
+                // face with a light upper lip, then the accent underline.
+                theme::vgrad(
+                    &p,
+                    r.shrink2(Vec2::new(1.0, 1.0)),
+                    Color32::from_rgb(0x3a, 0x3d, 0x44),
+                    Color32::from_rgb(0x2e, 0x31, 0x37),
+                );
+                p.line_segment(
+                    [
+                        Pos2::new(r.left() + 2.0, r.top() + 1.0),
+                        Pos2::new(r.right() - 2.0, r.top() + 1.0),
+                    ],
+                    Stroke::new(1.0, Color32::from_rgb(0x66, 0x6d, 0x78)),
+                );
                 p.rect_filled(
-                    Rect::from_min_size(Pos2::new(r.left() + 10.0, r.bottom() - 2.0), Vec2::new(r.width() - 20.0, 2.0)),
+                    Rect::from_min_size(
+                        Pos2::new(r.left() + 10.0, r.bottom() - 2.0),
+                        Vec2::new(r.width() - 20.0, 2.0),
+                    ),
                     0,
                     theme::ACCENT,
+                );
+            } else if resp.hovered() {
+                p.rect_filled(
+                    r.shrink2(Vec2::new(1.0, 2.0)),
+                    2,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 12),
                 );
             }
             let color = if i as u8 == *selected {
@@ -1348,7 +1729,13 @@ impl App {
             } else {
                 theme::TEXT_DIM
             };
-            p.text(r.center(), Align2::CENTER_CENTER, tabs[i], FontId::proportional(9.0), color);
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                tabs[i],
+                FontId::proportional(10.5),
+                color,
+            );
             if clicked {
                 *selected = i as u8;
             }
@@ -1383,7 +1770,7 @@ impl App {
                     ui,
                     "dw_top_tabs",
                     &["files", "cc_libraries", "insert", "css_designer"],
-                    &["FILES", "CC LIBRARIES", "INSERT", "CSS DESIGNER"],
+                    &["Files", "CC Libraries", "Insert", "CSS Designer"],
                     &hidden,
                     &mut self.right_tab,
                     &mut tear_off,
@@ -1408,14 +1795,18 @@ impl App {
                             let active = self.css_filter_current == current;
                             if ui
                                 .add(
-                                    egui::Button::new(
-                                        RichText::new(label).size(8.5).color(if active {
+                                    egui::Button::new(RichText::new(label).size(8.5).color(
+                                        if active {
                                             Color32::WHITE
                                         } else {
                                             theme::TEXT_DIM
-                                        }),
-                                    )
-                                    .fill(if active { theme::ACCENT } else { Color32::TRANSPARENT })
+                                        },
+                                    ))
+                                    .fill(if active {
+                                        theme::ACCENT
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    })
                                     .min_size(Vec2::new(34.0, 14.0))
                                     .corner_radius(2.0),
                                 )
@@ -1434,21 +1825,18 @@ impl App {
                         {
                             self.show_files = false;
                         }
-                        let options = ui.menu_button(
-                            RichText::new("···").size(10.0),
-                            |ui| {
-                                if ui.button("Reset panel filters").clicked() {
-                                    self.file_filter.clear();
-                                    self.dom_filter.clear();
-                                    self.css_filter_current = false;
-                                    ui.close();
-                                }
-                                if ui.button("Reset panel layout").clicked() {
-                                    self.reset_panel_layout();
-                                    ui.close();
-                                }
-                            },
-                        );
+                        let options = ui.menu_button(RichText::new("···").size(10.0), |ui| {
+                            if ui.button("Reset panel filters").clicked() {
+                                self.file_filter.clear();
+                                self.dom_filter.clear();
+                                self.css_filter_current = false;
+                                ui.close();
+                            }
+                            if ui.button("Reset panel layout").clicked() {
+                                self.reset_panel_layout();
+                                ui.close();
+                            }
+                        });
                         options.response.on_hover_text("Panel options");
                         if ui
                             .add(egui::Button::new(RichText::new("⟳").size(9.0)).frame(false))
@@ -1509,7 +1897,7 @@ impl App {
                     ui,
                     "dw_bottom_tabs",
                     &["dom", "assets", "snippets"],
-                    &["DOM", "ASSETS", "SNIPPETS"],
+                    &["DOM", "Assets", "Snippets"],
                     &hidden,
                     &mut self.bottom_tab,
                     &mut tear_off,
@@ -1580,7 +1968,10 @@ impl App {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_space(2.0);
                             if ui
-                                .add(egui::Button::new(RichText::new("Dock back").size(9.0)).frame(false))
+                                .add(
+                                    egui::Button::new(RichText::new("Dock back").size(9.0))
+                                        .frame(false),
+                                )
                                 .on_hover_text("Dock the panel back into the right dock")
                                 .clicked()
                             {
@@ -1642,10 +2033,6 @@ impl App {
         }
     }
 
-    fn files_panel(&mut self, ui: &mut Ui) {
-        self.files_panel_content(ui)
-    }
-
     /// FILES tab: the site selector and the local file tree, as in the
     /// reference workspace. Insert tools live in their own tab.
     fn files_panel_content(&mut self, ui: &mut Ui) {
@@ -1664,26 +2051,23 @@ impl App {
                     self.open_folder_dialog();
                 }
                 ui.add_space(1.0);
-                ui.menu_button(
-                    RichText::new(&self.site_name).size(10.0),
-                    |ui| {
-                        ui.set_min_width(180.0);
-                        if ui.button("Open site folder…").clicked() {
-                            self.open_folder_dialog();
-                            ui.close();
-                        }
-                        if ui.button("New site…").clicked() {
-                            self.show_new_site = true;
-                            ui.close();
-                        }
-                        ui.separator();
-                        let root = self.root.clone();
-                        if ui.button("Show in Explorer").clicked() {
-                            let _ = std::process::Command::new("explorer").arg(&root).spawn();
-                            ui.close();
-                        }
-                    },
-                );
+                ui.menu_button(RichText::new(&self.site_name).size(10.0), |ui| {
+                    ui.set_min_width(180.0);
+                    if ui.button("Open site folder…").clicked() {
+                        self.open_folder_dialog();
+                        ui.close();
+                    }
+                    if ui.button("New site…").clicked() {
+                        self.show_new_site = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    let root = self.root.clone();
+                    if ui.button("Show in Explorer").clicked() {
+                        let _ = std::process::Command::new("explorer").arg(&root).spawn();
+                        ui.close();
+                    }
+                });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(5.0);
                     if ui
@@ -1711,9 +2095,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(10.0);
             ui.label(
-                RichText::new("LOCAL FILES")
-                    .size(8.5)
-                    .color(theme::TEXT_FAINT),
+                RichText::new("Local Files")
+                    .size(9.5)
+                    .color(theme::TEXT_DIM),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
@@ -1762,13 +2146,17 @@ impl App {
             );
             ui.add_space(5.0);
             ui.label(
-                RichText::new("Save colours, type styles and components here\nto reuse them across pages.")
-                    .size(9.0)
-                    .color(theme::TEXT_FAINT),
+                RichText::new(
+                    "Save colours, type styles and components here\nto reuse them across pages.",
+                )
+                .size(9.0)
+                .color(theme::TEXT_FAINT),
             );
             ui.add_space(10.0);
             if ui
-                .add(egui::Button::new(RichText::new("Create a library").size(9.5)))
+                .add(egui::Button::new(
+                    RichText::new("Create a library").size(9.5),
+                ))
                 .clicked()
             {
                 self.toast("A library will be created with the next saved asset");
@@ -1784,9 +2172,30 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_space(3.0);
+                let plan_width = (ui.available_width() - 8.0).max(60.0);
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("COMMON").size(8.5).color(theme::TEXT_DIM));
+                    let clicked = ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Website Build Plan…")
+                                    .size(9.5)
+                                    .color(theme::TEXT),
+                            )
+                            .min_size(Vec2::new(plan_width, 26.0)),
+                        )
+                        .on_hover_text(
+                            "Every kind of part a website can be made from, added one at a time",
+                        )
+                        .clicked();
+                    if clicked {
+                        self.open_build_plan();
+                    }
+                });
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Common").size(9.5).color(theme::TEXT_DIM));
                 });
                 ui.add_space(3.0);
                 egui::Grid::new("dw_insert_tab_grid")
@@ -1794,8 +2203,18 @@ impl App {
                     .spacing([5.0, 5.0])
                     .show(ui, |ui| {
                         for label in [
-                            "Div", "Heading", "Paragraph", "Image", "Rollover", "Link",
-                            "List", "Table", "Comment", "Section", "AP Div", "Form",
+                            "Div",
+                            "Heading",
+                            "Paragraph",
+                            "Image",
+                            "Rollover",
+                            "Link",
+                            "List",
+                            "Table",
+                            "Comment",
+                            "Section",
+                            "AP Div",
+                            "Form",
                         ] {
                             let clicked = ui
                                 .add(
@@ -1812,6 +2231,10 @@ impl App {
                                     self.dialog = crate::Dialog::RolloverImage;
                                 } else if label == "AP Div" {
                                     self.make_ap_div();
+                                } else if label == "Table" {
+                                    self.open_table_dialog();
+                                } else if label == "Form" {
+                                    self.open_form_dialog();
                                 } else {
                                     self.insert_snippet(label);
                                 }
@@ -1826,29 +2249,25 @@ impl App {
             });
     }
 
-    /// FILES & INSERT combined panel, kept for floating panels created by
-    /// older layouts.
-    fn files_insert_panel(&mut self, ui: &mut Ui) {
-        self.files_panel_content(ui);
-    }
-
     /// Project palette + quick colour application (text vs fill).
     fn swatches(&mut self, ui: &mut Ui, site_count: usize) {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("SWATCHES & COLOURS")
-                    .size(9.0)
+                RichText::new("Swatches & Colours")
+                    .size(9.5)
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.selectable_label(self.swatch_fill, RichText::new("Fill").size(9.0))
+                if ui
+                    .selectable_label(self.swatch_fill, RichText::new("Fill").size(9.0))
                     .on_hover_text("Apply colours as background colour")
                     .clicked()
                 {
                     self.swatch_fill = true;
                 }
-                if ui.selectable_label(!self.swatch_fill, RichText::new("Text").size(9.0))
+                if ui
+                    .selectable_label(!self.swatch_fill, RichText::new("Text").size(9.0))
                     .on_hover_text("Apply colours to the selected element's text")
                     .clicked()
                 {
@@ -1864,14 +2283,32 @@ impl App {
             .show(ui, |ui| {
                 for (i, hex) in palette.iter().enumerate() {
                     let color = parse_hex_color(hex);
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 16.0), Sense::click());
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(28.0, 16.0), Sense::click());
                     ui.painter().rect_filled(rect, 2.0, color);
-                    ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.0, Color32::from_rgb(0x44, 0x44, 0x44)), StrokeKind::Inside);
+                    ui.painter().rect_stroke(
+                        rect,
+                        2.0,
+                        Stroke::new(1.0, Color32::from_rgb(0x44, 0x44, 0x44)),
+                        StrokeKind::Inside,
+                    );
                     if resp.hovered() {
-                        ui.painter().rect_stroke(rect, 2.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+                        ui.painter().rect_stroke(
+                            rect,
+                            2.0,
+                            Stroke::new(1.5, Color32::WHITE),
+                            StrokeKind::Inside,
+                        );
                     }
                     if resp.clicked() {
-                        self.apply_color_to_selection(if self.swatch_fill { "background-color" } else { "color" }, hex);
+                        self.apply_color_to_selection(
+                            if self.swatch_fill {
+                                "background-color"
+                            } else {
+                                "color"
+                            },
+                            hex,
+                        );
                     }
                     resp.on_hover_text(hex.clone());
                     if i % 8 == 7 {
@@ -1880,11 +2317,22 @@ impl App {
                 }
             });
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Advanced:").size(8.5).color(theme::TEXT_FAINT));
+            ui.label(
+                RichText::new("Advanced:")
+                    .size(8.5)
+                    .color(theme::TEXT_FAINT),
+            );
             let mut c = Color32::from_rgb(0x3f, 0x84, 0xc6);
             if ui.color_edit_button_srgba(&mut c).changed() {
                 let hex = format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
-                self.apply_color_to_selection(if self.swatch_fill { "background-color" } else { "color" }, &hex);
+                self.apply_color_to_selection(
+                    if self.swatch_fill {
+                        "background-color"
+                    } else {
+                        "color"
+                    },
+                    &hex,
+                );
             }
         });
     }
@@ -1913,8 +2361,7 @@ impl App {
         ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut out: Vec<String> = ranked.into_iter().take(12).map(|(k, _)| k).collect();
         for fallback in [
-            "#b5573a", "#3d7a5c", "#d8a24a", "#7a4a8c",
-            "#e8e6df", "#2b2b26", "#101418", "#3b3c2d",
+            "#b5573a", "#3d7a5c", "#d8a24a", "#7a4a8c", "#e8e6df", "#2b2b26", "#101418", "#3b3c2d",
             "#384030", "#56603f", "#181812", "#9e8f6e",
         ] {
             if out.len() >= 24 {
@@ -1990,19 +2437,34 @@ impl App {
             if !filter.is_empty() && !row.name.to_lowercase().contains(&filter) {
                 continue;
             }
-            let (r, resp) = ui.allocate_exact_size(
-                Vec2::new(ui.available_width(), 24.0),
-                Sense::click(),
-            );
+            let (r, resp) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
             if scroll_target.as_ref() == Some(&row.path) {
                 ui.scroll_to_rect(r, Some(Align::Center));
             }
             let p = ui.painter();
             let selected = !row.dir && active_path.as_ref() == Some(&row.path);
             if selected {
-                p.rect_filled(r, 0, theme::SELECT_ROW);
+                theme::vgrad(
+                    p,
+                    r,
+                    Color32::from_rgb(0x3b, 0x5a, 0x78),
+                    Color32::from_rgb(0x2e, 0x49, 0x64),
+                );
+                p.line_segment(
+                    [r.left_top(), r.right_top()],
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 26)),
+                );
+                p.rect_filled(
+                    Rect::from_min_size(
+                        Pos2::new(r.left(), r.top() + 3.0),
+                        Vec2::new(2.0, r.height() - 6.0),
+                    ),
+                    1,
+                    theme::ACCENT,
+                );
             } else if resp.hovered() {
-                p.rect_filled(r, 0, theme::HOVER_ROW);
+                p.rect_filled(r, 3, Color32::from_rgb(0x3b, 0x3e, 0x44));
             }
             let x = r.left() + 6.0 + (row.depth.saturating_sub(1)) as f32 * 14.0;
             if row.dir {
@@ -2022,7 +2484,11 @@ impl App {
                         Pos2::new(c.x, c.y + 3.0),
                     ]
                 };
-                p.add(egui::Shape::convex_polygon(tri, theme::TEXT_DIM, Stroke::NONE));
+                p.add(egui::Shape::convex_polygon(
+                    tri,
+                    theme::TEXT_DIM,
+                    Stroke::NONE,
+                ));
                 // Folder icon: a warm filled folder with a tab and a darker
                 // rim, closed or open depending on the row state.
                 let tab = Rect::from_min_size(
@@ -2066,7 +2532,11 @@ impl App {
                     Align2::LEFT_CENTER,
                     &row.name,
                     FontId::proportional(11.2),
-                    if selected { Color32::WHITE } else { theme::TEXT },
+                    if selected {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT
+                    },
                 );
             } else {
                 let col = file_tint(&row.name, row.kind);
@@ -2128,15 +2598,27 @@ impl App {
                 }
                 let template = templates.iter().any(|t| t == &row.path);
                 if template {
-                    p.circle_filled(Pos2::new(fr.right() - 1.0, fr.bottom() - 1.0), 3.0, Color32::from_rgb(0xc7, 0x8b, 0xd8));
-                    p.circle_filled(Pos2::new(fr.right() - 1.0, fr.bottom() - 1.0), 1.4, Color32::from_rgb(0x2a, 0x1c, 0x31));
+                    p.circle_filled(
+                        Pos2::new(fr.right() - 1.0, fr.bottom() - 1.0),
+                        3.0,
+                        Color32::from_rgb(0xc7, 0x8b, 0xd8),
+                    );
+                    p.circle_filled(
+                        Pos2::new(fr.right() - 1.0, fr.bottom() - 1.0),
+                        1.4,
+                        Color32::from_rgb(0x2a, 0x1c, 0x31),
+                    );
                 }
                 p.text(
                     Pos2::new(x + 36.0, r.center().y),
                     Align2::LEFT_CENTER,
                     &row.name,
                     FontId::proportional(11.0),
-                    if selected { Color32::WHITE } else { theme::TEXT },
+                    if selected {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT
+                    },
                 );
                 p.text(
                     Pos2::new(r.right() - 7.0, r.center().y),
@@ -2231,7 +2713,10 @@ impl App {
             self.duplicate_path(&path);
         }
         if let Some(path) = rename {
-            self.d.rename_buf = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            self.d.rename_buf = path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
             self.d.rename_target = Some(path);
             self.dialog = crate::Dialog::RenameFile;
         }
@@ -2241,10 +2726,6 @@ impl App {
         if let Some(path) = mark_template {
             self.toggle_template(&path);
         }
-    }
-
-    fn dom_panel(&mut self, ui: &mut Ui) {
-        self.dom_panel_body(ui)
     }
 
     fn dom_panel_body(&mut self, ui: &mut Ui) {
@@ -2281,15 +2762,22 @@ impl App {
                     if !filter.is_empty() && !label.to_lowercase().contains(&filter) {
                         continue;
                     }
-                    let (r, resp) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), 19.0),
-                        Sense::click(),
-                    );
+                    let (r, resp) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 19.0), Sense::click());
                     let p = ui.painter();
                     if selected == Some(id) {
-                        p.rect_filled(r, 0, theme::SELECT_ROW);
+                        theme::vgrad(
+                            p,
+                            r,
+                            Color32::from_rgb(0x38, 0x55, 0x72),
+                            Color32::from_rgb(0x2c, 0x45, 0x5f),
+                        );
+                        p.line_segment(
+                            [r.left_top(), r.right_top()],
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                        );
                     } else if resp.hovered() {
-                        p.rect_filled(r, 0, theme::HOVER_ROW);
+                        p.rect_filled(r, 2, Color32::from_rgb(0x39, 0x3c, 0x42));
                     }
                     let x = r.left() + 5.0 + depth as f32 * 12.0;
                     if has_children {
@@ -2307,7 +2795,11 @@ impl App {
                                 Pos2::new(c.x, c.y + 2.5),
                             ]
                         };
-                        p.add(egui::Shape::convex_polygon(tri, theme::TEXT_FAINT, Stroke::NONE));
+                        p.add(egui::Shape::convex_polygon(
+                            tri,
+                            theme::TEXT_FAINT,
+                            Stroke::NONE,
+                        ));
                         let tri_resp = ui.interact(
                             Rect::from_center_size(c, Vec2::splat(13.0)),
                             Id::new(("dw_dom_tri", id)),
@@ -2328,7 +2820,11 @@ impl App {
                         Align2::LEFT_CENTER,
                         &label,
                         FontId::monospace(10.2),
-                        if selected == Some(id) { Color32::WHITE } else { color },
+                        if selected == Some(id) {
+                            Color32::WHITE
+                        } else {
+                            color
+                        },
                     );
                     if resp.clicked() {
                         select = Some(id);
@@ -2373,10 +2869,14 @@ impl App {
                                 .map(|v| format!("#{v}"))
                                 .or_else(|| {
                                     self.dom.get(id).and_then(|n| {
-                                        attr(n, "class").and_then(|c| c.split_whitespace().next().map(|v| format!(".{v}")))
+                                        attr(n, "class").and_then(|c| {
+                                            c.split_whitespace().next().map(|v| format!(".{v}"))
+                                        })
                                     })
                                 })
-                                .unwrap_or_else(|| self.dom.get(id).map(|n| n.tag.clone()).unwrap_or_default());
+                                .unwrap_or_else(|| {
+                                    self.dom.get(id).map(|n| n.tag.clone()).unwrap_or_default()
+                                });
                             ui.ctx().copy_text(selector);
                             ui.close();
                         }
@@ -2418,7 +2918,13 @@ impl App {
         rows
     }
 
-    fn walk_dom(&self, id: usize, depth: usize, flat: bool, rows: &mut Vec<(usize, usize, bool, bool)>) {
+    fn walk_dom(
+        &self,
+        id: usize,
+        depth: usize,
+        flat: bool,
+        rows: &mut Vec<(usize, usize, bool, bool)>,
+    ) {
         let Some(node) = self.dom.get(id) else { return };
         if node.kind != 0 {
             return;
@@ -2430,7 +2936,12 @@ impl App {
             .filter(|c| self.dom.get(*c).map(|n| n.kind == 0).unwrap_or(false))
             .collect();
         let collapsed = self.collapsed_nodes.contains(&id);
-        rows.push((id, if flat { 0 } else { depth }, !kids.is_empty(), collapsed));
+        rows.push((
+            id,
+            if flat { 0 } else { depth },
+            !kids.is_empty(),
+            collapsed,
+        ));
         if flat || collapsed {
             if flat {
                 for c in kids {
@@ -2529,8 +3040,10 @@ impl App {
                             }
                             if ui.button("Reveal").clicked() {
                                 if let Some(node) = self.dom.get(id) {
-                                    self.reveal = Some((node.start, node.open_end.max(node.start + 1)));
-                                    self.scroll_line = Some(crate::line_of(&self.html_text(), node.start));
+                                    self.reveal =
+                                        Some((node.start, node.open_end.max(node.start + 1)));
+                                    self.scroll_line =
+                                        Some(crate::line_of(&self.html_text(), node.start));
                                     self.mode = crate::Mode::Split;
                                 }
                             }
@@ -2539,11 +3052,7 @@ impl App {
                         ui.add_space(6.0);
                         ui.separator();
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("POSITION")
-                                    .size(9.0)
-                                    .color(theme::TEXT_DIM),
-                            );
+                            ui.label(RichText::new("POSITION").size(9.0).color(theme::TEXT_DIM));
                             if ui
                                 .button(RichText::new("Make AP Div").size(9.5))
                                 .on_hover_text("Pin this element with absolute coordinates")
@@ -2552,7 +3061,9 @@ impl App {
                                 self.make_ap_div();
                             }
                             if tag.eq_ignore_ascii_case("img")
-                                && ui.button(RichText::new("Replace Image…").size(9.5)).clicked()
+                                && ui
+                                    .button(RichText::new("Replace Image…").size(9.5))
+                                    .clicked()
                             {
                                 self.replace_selected_image();
                             }
@@ -2561,13 +3072,10 @@ impl App {
                             .num_columns(4)
                             .spacing([6.0, 4.0])
                             .show(ui, |ui| {
-                                for (label, buf) in [
-                                    ("X", &mut self.pos_left),
-                                    ("Y", &mut self.pos_top),
-                                ] {
-                                    ui.label(
-                                        RichText::new(label).size(9.0).color(theme::TEXT_DIM),
-                                    );
+                                for (label, buf) in
+                                    [("X", &mut self.pos_left), ("Y", &mut self.pos_top)]
+                                {
+                                    ui.label(RichText::new(label).size(9.0).color(theme::TEXT_DIM));
                                     ui.add(
                                         TextEdit::singleline(buf)
                                             .desired_width(78.0)
@@ -2576,13 +3084,9 @@ impl App {
                                     );
                                 }
                                 ui.end_row();
-                                for (label, buf) in [
-                                    ("W", &mut self.pos_w),
-                                    ("H", &mut self.pos_h),
-                                ] {
-                                    ui.label(
-                                        RichText::new(label).size(9.0).color(theme::TEXT_DIM),
-                                    );
+                                for (label, buf) in [("W", &mut self.pos_w), ("H", &mut self.pos_h)]
+                                {
+                                    ui.label(RichText::new(label).size(9.0).color(theme::TEXT_DIM));
                                     ui.add(
                                         TextEdit::singleline(buf)
                                             .desired_width(78.0)
@@ -2591,9 +3095,7 @@ impl App {
                                     );
                                 }
                                 ui.end_row();
-                                ui.label(
-                                    RichText::new("Pos").size(9.0).color(theme::TEXT_DIM),
-                                );
+                                ui.label(RichText::new("Pos").size(9.0).color(theme::TEXT_DIM));
                                 ui.add(
                                     TextEdit::singleline(&mut self.pos_position)
                                         .desired_width(78.0)
@@ -2740,16 +3242,21 @@ impl App {
                         ui.add_space(6.0);
                         ui.separator();
                         ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new("FORMAT")
-                                    .size(9.0)
-                                    .color(theme::TEXT_DIM),
-                            );
+                            ui.label(RichText::new("FORMAT").size(9.0).color(theme::TEXT_DIM));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button(RichText::new("Page Properties…").size(9.5)).clicked() {
+                                if ui
+                                    .button(RichText::new("Page Properties…").size(9.5))
+                                    .clicked()
+                                {
                                     self.open_page_properties();
                                 }
-                                if ui.button(RichText::new("Clear").size(9.5)).on_hover_text("Reset font-weight, style, decoration and alignment").clicked() {
+                                if ui
+                                    .button(RichText::new("Clear").size(9.5))
+                                    .on_hover_text(
+                                        "Reset font-weight, style, decoration and alignment",
+                                    )
+                                    .clicked()
+                                {
                                     self.clear_formatting();
                                 }
                             });
@@ -2758,22 +3265,38 @@ impl App {
                             for (label, tip, kind) in [
                                 ("B", "Bold (Ctrl+B)", "bold"),
                                 ("I", "Italic (Ctrl+I)", "italic"),
-                                ("U", "Underline (Ctrl+U)", "underline"),
+                                ("U", "Underline", "underline"),
                                 ("S", "Strikethrough", "strike"),
                             ] {
-                                if ui.button(RichText::new(label).strong().size(11.0)).on_hover_text(tip).clicked() {
+                                if ui
+                                    .button(RichText::new(label).strong().size(11.0))
+                                    .on_hover_text(tip)
+                                    .clicked()
+                                {
                                     self.toggle_text_style(kind);
                                 }
                             }
-                            if ui.button("A-").on_hover_text("Decrease font size").clicked() {
-                                self.step_font_size(-2.0);
+                            if ui
+                                .button("A-")
+                                .on_hover_text("Decrease font size (Ctrl+Shift+<)")
+                                .clicked()
+                            {
+                                self.bump_font_size(-2);
                             }
-                            if ui.button("A+").on_hover_text("Increase font size").clicked() {
-                                self.step_font_size(2.0);
+                            if ui
+                                .button("A+")
+                                .on_hover_text("Increase font size (Ctrl+Shift+>)")
+                                .clicked()
+                            {
+                                self.bump_font_size(2);
                             }
                         });
 
-                        ui.label(RichText::new("TEXT CONTENT").size(9.0).color(theme::TEXT_DIM));
+                        ui.label(
+                            RichText::new("TEXT CONTENT")
+                                .size(9.0)
+                                .color(theme::TEXT_DIM),
+                        );
                         ui.add(
                             TextEdit::multiline(&mut self.text_buf)
                                 .desired_rows(3)
@@ -2826,7 +3349,9 @@ impl App {
                             .num_columns(2)
                             .spacing([6.0, 4.0])
                             .show(ui, |ui| {
-                                ui.label(RichText::new("Selector").size(9.0).color(theme::TEXT_DIM));
+                                ui.label(
+                                    RichText::new("Selector").size(9.0).color(theme::TEXT_DIM),
+                                );
                                 ui.add(
                                     TextEdit::singleline(&mut self.css_sel)
                                         .desired_width(210.0)
@@ -2834,7 +3359,9 @@ impl App {
                                         .margin(Margin::symmetric(4, 2)),
                                 );
                                 ui.end_row();
-                                ui.label(RichText::new("Property").size(9.0).color(theme::TEXT_DIM));
+                                ui.label(
+                                    RichText::new("Property").size(9.0).color(theme::TEXT_DIM),
+                                );
                                 ui.add(
                                     TextEdit::singleline(&mut self.css_prop)
                                         .desired_width(210.0)
@@ -2895,6 +3422,9 @@ impl App {
             .id_salt("dw_css_designer_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let composite = self.composite_css();
+                let all_rules = dw_engine::api_css_rules_all(&composite);
+                let breakpoints = dw_engine::api_css_media_list(&composite);
                 css_group_header(ui, "Sources");
                 let sources: Vec<(PathBuf, String)> = self
                     .files
@@ -2929,7 +3459,10 @@ impl App {
                     if ui
                         .add(
                             egui::Button::new(RichText::new("+ Add a new CSS source").size(8.5))
-                                .min_size(Vec2::new((ui.available_width() - 30.0).max(120.0), 24.0)),
+                                .min_size(Vec2::new(
+                                    (ui.available_width() - 30.0).max(120.0),
+                                    24.0,
+                                )),
                         )
                         .clicked()
                     {
@@ -2942,14 +3475,90 @@ impl App {
                 });
 
                 css_group_header(ui, "@Media");
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new("Select a CSS source and click on the + sign to add a media query.")
-                            .size(8.5)
-                            .color(theme::TEXT_FAINT),
-                    );
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    let total: usize = breakpoints.iter().map(|(_, n)| n).sum();
+                    let active = self.css_media_filter.is_none();
+                    if ui
+                        .selectable_label(
+                            active,
+                            RichText::new(format!("All media ({total})")).size(8.8),
+                        )
+                        .on_hover_text("Show rules from every breakpoint")
+                        .clicked()
+                    {
+                        self.css_media_filter = None;
+                    }
                 });
+                for (cond, count) in &breakpoints {
+                    let active = self.css_media_filter.as_deref() == Some(cond.as_str());
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        if ui
+                            .selectable_label(
+                                active,
+                                RichText::new(format!("◫  @media {cond}"))
+                                    .monospace()
+                                    .size(8.6),
+                            )
+                            .on_hover_text("Show only the rules inside this breakpoint")
+                            .clicked()
+                        {
+                            self.css_media_filter = if active { None } else { Some(cond.clone()) };
+                        }
+                        ui.label(
+                            RichText::new(format!("({count})"))
+                                .size(8.2)
+                                .color(theme::TEXT_FAINT),
+                        );
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    if ui
+                        .small_button(RichText::new("+ Media").size(8.2))
+                        .on_hover_text("Choose a breakpoint to write new rules into")
+                        .clicked()
+                    {
+                        self.css_media_input_open = !self.css_media_input_open;
+                    }
+                    if breakpoints.is_empty() && !self.css_media_input_open {
+                        ui.label(
+                            RichText::new("No breakpoints yet — add one, then Apply CSS.")
+                                .size(8.2)
+                                .color(theme::TEXT_FAINT),
+                        );
+                    }
+                });
+                if self.css_media_input_open {
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        let width = (ui.available_width() - 58.0).max(90.0);
+                        ui.add(
+                            TextEdit::singleline(&mut self.css_media_input)
+                                .hint_text("max-width: 720px")
+                                .desired_width(width)
+                                .font(FontId::monospace(8.6))
+                                .margin(Margin::symmetric(4, 2)),
+                        );
+                        if ui.small_button(RichText::new("Use").size(8.2)).clicked() {
+                            let cond = self.css_media_input.trim().trim_start_matches('@').to_string();
+                            let cond = cond
+                                .strip_prefix("media")
+                                .map(str::trim)
+                                .unwrap_or(&cond)
+                                .to_string();
+                            if cond.is_empty() {
+                                self.toast("Type a condition, such as max-width: 720px");
+                            } else {
+                                self.css_media_target = cond.clone();
+                                self.css_media_filter = Some(cond.clone());
+                                self.css_media_input_open = false;
+                                self.toast(format!("Apply CSS now writes into @media {cond}"));
+                            }
+                        }
+                    });
+                }
 
                 css_group_header(ui, "Selectors");
                 ui.horizontal(|ui| {
@@ -2981,11 +3590,15 @@ impl App {
                             return true;
                         }
                         match selection {
-                            Some(id) if id < dom_len => preview::selector_matches(&self.dom, id, &rule.selector),
+                            Some(id) if id < dom_len => {
+                                preview::selector_matches(&self.dom, id, &rule.selector)
+                            }
                             _ => true,
                         }
                     })
-                    .filter(|(_, rule)| needle.is_empty() || rule.selector.to_lowercase().contains(&needle))
+                    .filter(|(_, rule)| {
+                        needle.is_empty() || rule.selector.to_lowercase().contains(&needle)
+                    })
                     .map(|(i, _)| i)
                     .collect();
                 ScrollArea::vertical()
@@ -3007,7 +3620,9 @@ impl App {
                             let sel = rule.selector.trim().to_string();
                             let count = rule.decls.len();
                             let active = self.css_rule_sel == Some(i);
-                            let label = RichText::new(format!("{sel}   ({count})")).monospace().size(9.0);
+                            let label = RichText::new(format!("{sel}   ({count})"))
+                                .monospace()
+                                .size(9.0);
                             if ui.selectable_label(active, label).clicked() {
                                 self.css_rule_sel = if active { None } else { Some(i) };
                             }
@@ -3038,10 +3653,25 @@ impl App {
                         .num_columns(2)
                         .spacing([8.0, 2.0])
                         .show(ui, |ui| {
-                            for key in ["color", "background-color", "font-family", "font-size", "line-height", "margin", "padding"] {
+                            for key in [
+                                "color",
+                                "background-color",
+                                "font-family",
+                                "font-size",
+                                "line-height",
+                                "margin",
+                                "padding",
+                            ] {
                                 if let Some(v) = summary.get(key) {
-                                    ui.label(RichText::new(key).size(8.3).color(theme::SYN_PROP).monospace());
-                                    ui.label(RichText::new(v).size(8.3).color(theme::TEXT).monospace());
+                                    ui.label(
+                                        RichText::new(key)
+                                            .size(8.3)
+                                            .color(theme::SYN_PROP)
+                                            .monospace(),
+                                    );
+                                    ui.label(
+                                        RichText::new(v).size(8.3).color(theme::TEXT).monospace(),
+                                    );
                                     ui.end_row();
                                 }
                             }
@@ -3061,8 +3691,18 @@ impl App {
                         for (prop, value) in &rule.decls {
                             ui.horizontal(|ui| {
                                 ui.add_space(10.0);
-                                ui.label(RichText::new(prop).monospace().size(8.3).color(theme::SYN_PROP));
-                                ui.label(RichText::new(value).monospace().size(8.3).color(theme::SYN_VALUE));
+                                ui.label(
+                                    RichText::new(prop)
+                                        .monospace()
+                                        .size(8.3)
+                                        .color(theme::SYN_PROP),
+                                );
+                                ui.label(
+                                    RichText::new(value)
+                                        .monospace()
+                                        .size(8.3)
+                                        .color(theme::SYN_VALUE),
+                                );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ui.small_button("Edit").clicked() {
                                         self.d.rule_sel = rule.selector.trim().to_string();
@@ -3075,7 +3715,264 @@ impl App {
                         }
                     }
                 }
-                ui.add_space(6.0);
+                // Visual layout inspector: display, flex and grid controls that
+                // write the same inline declarations the sheet's mock-up shows.
+                ui.add_space(4.0);
+                css_group_header(ui, "Layout — Display");
+                let display_now = summary.get("display").cloned().unwrap_or_default();
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(8.0);
+                    for (label, value) in [
+                        ("block", "block"),
+                        ("inline", "inline"),
+                        ("flex", "flex"),
+                        ("grid", "grid"),
+                        ("none", "none"),
+                    ] {
+                        let active = display_now.eq_ignore_ascii_case(value);
+                        if ui
+                            .selectable_label(active, RichText::new(label).size(8.4))
+                            .clicked()
+                        {
+                            self.apply_inline_style("display", value);
+                        }
+                    }
+                });
+                if display_now.contains("flex") {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Direction")
+                                .size(8.2)
+                                .color(theme::TEXT_FAINT),
+                        );
+                        for (label, value) in [
+                            ("row", "row"),
+                            ("row-rev", "row-reverse"),
+                            ("column", "column"),
+                            ("col-rev", "column-reverse"),
+                        ] {
+                            let active = summary
+                                .get("flex-direction")
+                                .map(|v| v.eq_ignore_ascii_case(value))
+                                .unwrap_or(false);
+                            if ui
+                                .selectable_label(active, RichText::new(label).size(8.2))
+                                .clicked()
+                            {
+                                self.apply_inline_style("flex-direction", value);
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Wrap").size(8.2).color(theme::TEXT_FAINT));
+                        for (label, value) in [("nowrap", "nowrap"), ("wrap", "wrap")] {
+                            let active = summary
+                                .get("flex-wrap")
+                                .map(|v| v.eq_ignore_ascii_case(value))
+                                .unwrap_or(false);
+                            if ui
+                                .selectable_label(active, RichText::new(label).size(8.2))
+                                .clicked()
+                            {
+                                self.apply_inline_style("flex-wrap", value);
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Justify").size(8.2).color(theme::TEXT_FAINT));
+                        for (label, value) in [
+                            ("start", "flex-start"),
+                            ("centre", "center"),
+                            ("end", "flex-end"),
+                            ("between", "space-between"),
+                            ("around", "space-around"),
+                        ] {
+                            let active = summary
+                                .get("justify-content")
+                                .map(|v| v.eq_ignore_ascii_case(value))
+                                .unwrap_or(false);
+                            if ui
+                                .selectable_label(active, RichText::new(label).size(8.2))
+                                .clicked()
+                            {
+                                self.apply_inline_style("justify-content", value);
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Align").size(8.2).color(theme::TEXT_FAINT));
+                        for (label, value) in [
+                            ("start", "flex-start"),
+                            ("centre", "center"),
+                            ("end", "flex-end"),
+                            ("stretch", "stretch"),
+                        ] {
+                            let active = summary
+                                .get("align-items")
+                                .map(|v| v.eq_ignore_ascii_case(value))
+                                .unwrap_or(false);
+                            if ui
+                                .selectable_label(active, RichText::new(label).size(8.2))
+                                .clicked()
+                            {
+                                self.apply_inline_style("align-items", value);
+                            }
+                        }
+                    });
+                }
+                if display_now.contains("grid") {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Columns").size(8.2).color(theme::TEXT_FAINT));
+                        for (label, value) in [
+                            ("1", "1fr"),
+                            ("2", "repeat(2, 1fr)"),
+                            ("3", "repeat(3, 1fr)"),
+                            ("4", "repeat(4, 1fr)"),
+                            ("auto-fit", "repeat(auto-fit, minmax(220px, 1fr))"),
+                        ] {
+                            let active = summary
+                                .get("grid-template-columns")
+                                .map(|v| v.eq_ignore_ascii_case(value))
+                                .unwrap_or(false);
+                            if ui
+                                .selectable_label(active, RichText::new(label).size(8.2))
+                                .clicked()
+                            {
+                                self.apply_inline_style("grid-template-columns", value);
+                            }
+                        }
+                    });
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Gap").size(8.2).color(theme::TEXT_FAINT));
+                    for value in ["0", "8px", "12px", "16px", "24px", "32px"] {
+                        let active = summary
+                            .get("gap")
+                            .map(|v| v.eq_ignore_ascii_case(value))
+                            .unwrap_or(false);
+                        if ui
+                            .selectable_label(active, RichText::new(value).size(8.2))
+                            .clicked()
+                        {
+                            self.apply_inline_style("gap", value);
+                        }
+                    }
+                });
+
+                css_group_header(ui, "Type & Effects");
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Size").size(8.2).color(theme::TEXT_FAINT));
+                    for value in ["12px", "14px", "16px", "18px", "24px", "32px"] {
+                        let active = summary
+                            .get("font-size")
+                            .map(|v| v.eq_ignore_ascii_case(value))
+                            .unwrap_or(false);
+                        if ui
+                            .selectable_label(
+                                active,
+                                RichText::new(value.trim_end_matches("px")).size(8.2),
+                            )
+                            .clicked()
+                        {
+                            self.apply_inline_style("font-size", value);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Weight").size(8.2).color(theme::TEXT_FAINT));
+                    for value in ["400", "600", "700"] {
+                        let active = summary
+                            .get("font-weight")
+                            .map(|v| v == value)
+                            .unwrap_or(false);
+                        if ui
+                            .selectable_label(active, RichText::new(value).size(8.2))
+                            .clicked()
+                        {
+                            self.apply_inline_style("font-weight", value);
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Line height")
+                            .size(8.2)
+                            .color(theme::TEXT_FAINT),
+                    );
+                    for value in ["1.2", "1.5", "1.8"] {
+                        let active = summary
+                            .get("line-height")
+                            .map(|v| v == value)
+                            .unwrap_or(false);
+                        if ui
+                            .selectable_label(active, RichText::new(value).size(8.2))
+                            .clicked()
+                        {
+                            self.apply_inline_style("line-height", value);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Align").size(8.2).color(theme::TEXT_FAINT));
+                    for (label, value) in
+                        [("left", "left"), ("centre", "center"), ("right", "right")]
+                    {
+                        let active = summary
+                            .get("text-align")
+                            .map(|v| v.eq_ignore_ascii_case(value))
+                            .unwrap_or(false);
+                        if ui
+                            .selectable_label(active, RichText::new(label).size(8.2))
+                            .clicked()
+                        {
+                            self.apply_inline_style("text-align", value);
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Corners").size(8.2).color(theme::TEXT_FAINT));
+                    for value in ["0", "4px", "8px", "14px", "24px"] {
+                        let active = summary
+                            .get("border-radius")
+                            .map(|v| v.eq_ignore_ascii_case(value))
+                            .unwrap_or(false);
+                        if ui
+                            .selectable_label(
+                                active,
+                                RichText::new(value.trim_end_matches("px")).size(8.2),
+                            )
+                            .clicked()
+                        {
+                            self.apply_inline_style("border-radius", value);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Shadow").size(8.2).color(theme::TEXT_FAINT));
+                    for (label, value) in [
+                        ("none", "none"),
+                        ("soft", "0 6px 18px rgba(0,0,0,0.12)"),
+                        ("lifted", "0 12px 32px rgba(0,0,0,0.22)"),
+                    ] {
+                        let active = summary
+                            .get("box-shadow")
+                            .map(|v| v.eq_ignore_ascii_case(value))
+                            .unwrap_or(false);
+                        if ui
+                            .selectable_label(active, RichText::new(label).size(8.2))
+                            .clicked()
+                        {
+                            self.apply_inline_style("box-shadow", value);
+                        }
+                    }
+                });
+                ui.add_space(4.0);
                 ui.separator();
                 // Quick insert: the handful of declarations a hand-built page
                 // reaches for most often, written straight into the selected
@@ -3097,7 +3994,11 @@ impl App {
                             ("No underline", "text-decoration", "none"),
                         ];
                         for (label, prop, value) in QUICK {
-                            if ui.button(format!("{label}")).on_hover_text(format!("{prop}: {value}")).clicked() {
+                            if ui
+                                .button(format!("{label}"))
+                                .on_hover_text(format!("{prop}: {value}"))
+                                .clicked()
+                            {
                                 self.apply_inline_style(prop, value);
                                 ui.close();
                             }
@@ -3148,6 +4049,27 @@ impl App {
                 if ui.button(RichText::new("Apply CSS").size(8.5)).clicked() {
                     self.apply_css();
                 }
+                ui.add_space(3.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("MOBILE-FIRST")
+                            .size(8.0)
+                            .color(theme::TEXT_DIM),
+                    );
+                    for (label, min) in [("≥640", "640px"), ("≥768", "768px"), ("≥1024", "1024px")]
+                    {
+                        if ui
+                            .small_button(RichText::new(label).size(8.0))
+                            .on_hover_text(
+                                "Add this property inside a min-width media query (mobile-first)",
+                            )
+                            .clicked()
+                        {
+                            self.apply_css_media(min);
+                        }
+                    }
+                });
                 ui.add_space(8.0);
             });
     }
@@ -3185,7 +4107,7 @@ impl App {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            ui.label(RichText::new("SNIPPETS").size(8.5).color(theme::TEXT_DIM));
+            ui.label(RichText::new("Snippets").size(9.5).color(theme::TEXT_DIM));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
                 if ui
@@ -3193,24 +4115,120 @@ impl App {
                     .on_hover_text("Save the selection as a snippet")
                     .clicked()
                 {
-                    self.toast("Saved snippets appear here for every page in the site");
+                    self.open_snippet_dialog(None);
                 }
             });
         });
         ui.add_space(3.0);
+        // Column captions, matching the reference snippet library: the name on
+        // the left and the Trigger Key on the right.
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            ui.label(RichText::new("Name").size(8.0).color(theme::TEXT_FAINT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Trigger Key")
+                        .size(8.0)
+                        .color(theme::TEXT_FAINT),
+                );
+            });
+        });
+        let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().rect_filled(line, 0, theme::BORDER);
+        ui.add_space(2.0);
+        let saved: Vec<(String, String, String)> = self
+            .snippets
+            .items
+            .iter()
+            .map(|s| (s.name.clone(), s.trigger.clone(), s.summary()))
+            .collect();
         ScrollArea::vertical()
             .id_salt("dw_snippets_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(9.0);
+                    ui.label(
+                        RichText::new("MY SNIPPETS")
+                            .size(8.0)
+                            .color(theme::TEXT_FAINT),
+                    );
+                });
+                if saved.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(9.0);
+                        ui.label(
+                            RichText::new("Select code in the page, then choose + New.")
+                                .size(8.5)
+                                .color(theme::TEXT_FAINT),
+                        );
+                    });
+                }
+                for (i, (name, trigger, summary)) in saved.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        let row = ui
+                            .add(
+                                egui::Button::new(RichText::new(name).size(9.0))
+                                    .frame(false)
+                                    .min_size(Vec2::new(104.0, 18.0)),
+                            )
+                            .on_hover_text(format!("{summary}\nClick to insert"));
+                        if row.clicked() {
+                            self.insert_user_snippet(i);
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add_space(6.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Edit").size(8.0))
+                                        .frame(false),
+                                )
+                                .on_hover_text("Rename or change the code")
+                                .clicked()
+                            {
+                                self.open_snippet_dialog(Some(i));
+                            }
+                            if !trigger.trim().is_empty() {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(trigger.trim())
+                                        .monospace()
+                                        .size(8.5)
+                                        .color(theme::TEXT_FAINT),
+                                );
+                            }
+                        });
+                    });
+                }
+                ui.add_space(6.0);
                 for (group, items) in [
-                    ("Layout", &["Header", "Navigation", "Section", "Article", "Aside", "Footer"][..]),
-                    ("Text", &["Heading", "Paragraph", "List", "Link", "Comment"][..]),
-                    ("Media", &["Image", "Figure"][..]),
-                    ("Forms", &["Form", "Input", "Button", "Select"][..]),
+                    (
+                        "HTML",
+                        &[
+                            "Header",
+                            "Navigation",
+                            "Section",
+                            "Article",
+                            "Aside",
+                            "Footer",
+                        ][..],
+                    ),
+                    (
+                        "TEXT",
+                        &["Heading", "Paragraph", "List", "Link", "Comment"][..],
+                    ),
+                    ("MEDIA", &["Image", "Figure"][..]),
+                    ("FORMS", &["Form", "Input", "Button", "Select"][..]),
                 ] {
                     ui.horizontal(|ui| {
                         ui.add_space(9.0);
-                        ui.label(RichText::new(group.to_uppercase()).size(8.0).color(theme::TEXT_FAINT));
+                        ui.label(
+                            RichText::new(format!("{}_SNIPPETS", group))
+                                .size(8.0)
+                                .color(theme::TEXT_FAINT),
+                        );
                     });
                     egui::Grid::new(("dw_snippet_grid", group))
                         .num_columns(2)
@@ -3242,8 +4260,8 @@ impl App {
     fn ap_elements_panel(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("ABSOLUTELY POSITIONED ELEMENTS")
-                    .size(9.0)
+                RichText::new("Absolutely Positioned Elements")
+                    .size(9.5)
                     .color(theme::TEXT_DIM),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -3263,8 +4281,10 @@ impl App {
                 );
                 ui.add_space(4.0);
                 if ui
-                    .add(egui::Button::new(RichText::new("Create the first AP Div").size(10.0))
-                        .min_size(Vec2::new(170.0, 24.0)))
+                    .add(
+                        egui::Button::new(RichText::new("Create the first AP Div").size(10.0))
+                            .min_size(Vec2::new(170.0, 24.0)),
+                    )
                     .clicked()
                 {
                     self.new_ap_div();
@@ -3281,46 +4301,107 @@ impl App {
                     let selected_ap = self.selected == Some(id);
                     ui.horizontal(|ui| {
                         // Visibility eye toggle.
-                        let inline = self.dom.get(id).map(dw_engine::api_inline_style).unwrap_or_default();
+                        let inline = self
+                            .dom
+                            .get(id)
+                            .map(dw_engine::api_inline_style)
+                            .unwrap_or_default();
                         let hidden = inline
                             .iter()
                             .find(|(p, _)| p.eq_ignore_ascii_case("visibility"))
                             .map(|(_, v)| v.eq_ignore_ascii_case("hidden"))
                             .unwrap_or(false);
-                        let (eye_rect, eye_resp) = ui.allocate_exact_size(Vec2::new(18.0, 16.0), Sense::click());
+                        let (eye_rect, eye_resp) =
+                            ui.allocate_exact_size(Vec2::new(18.0, 16.0), Sense::click());
                         let p = ui.painter();
-                        p.circle_stroke(eye_rect.center(), 5.0, Stroke::new(1.0, if hidden { theme::TEXT_FAINT } else { theme::TEXT }));
-                        p.circle_filled(eye_rect.center(), 1.8, if hidden { theme::TEXT_FAINT } else { theme::TEXT });
+                        p.circle_stroke(
+                            eye_rect.center(),
+                            5.0,
+                            Stroke::new(
+                                1.0,
+                                if hidden {
+                                    theme::TEXT_FAINT
+                                } else {
+                                    theme::TEXT
+                                },
+                            ),
+                        );
+                        p.circle_filled(
+                            eye_rect.center(),
+                            1.8,
+                            if hidden {
+                                theme::TEXT_FAINT
+                            } else {
+                                theme::TEXT
+                            },
+                        );
                         if hidden {
                             p.line_segment(
-                                [eye_rect.min + Vec2::new(3.0, 3.0), eye_rect.max - Vec2::new(3.0, 3.0)],
+                                [
+                                    eye_rect.min + Vec2::new(3.0, 3.0),
+                                    eye_rect.max - Vec2::new(3.0, 3.0),
+                                ],
                                 Stroke::new(1.2, theme::TEXT_FAINT),
                             );
                         }
                         if eye_resp.clicked() {
                             let next = if hidden { "visible" } else { "hidden" };
-                            let html = dw_engine::api_style_set(&self.html_text(), id, "visibility", next);
+                            let html =
+                                dw_engine::api_style_set(&self.html_text(), id, "visibility", next);
                             self.set_html(html);
-                            self.toast(if hidden { "Element visible" } else { "Element hidden" });
+                            self.toast(if hidden {
+                                "Element visible"
+                            } else {
+                                "Element hidden"
+                            });
                             return;
                         }
-                        if ui.selectable_label(selected_ap, RichText::new(name).monospace().size(10.0)).clicked() {
+                        if ui
+                            .selectable_label(
+                                selected_ap,
+                                RichText::new(name).monospace().size(10.0),
+                            )
+                            .clicked()
+                        {
                             self.select_node(id, true);
                         }
-                        ui.label(RichText::new(format!("{left}, {top}")).size(8.5).color(theme::TEXT_FAINT).monospace());
+                        ui.label(
+                            RichText::new(format!("{left}, {top}"))
+                                .size(8.5)
+                                .color(theme::TEXT_FAINT)
+                                .monospace(),
+                        );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let z = inline
                                 .iter()
                                 .find(|(p, _)| p.eq_ignore_ascii_case("z-index"))
                                 .and_then(|(_, v)| v.trim().parse::<i32>().ok())
                                 .unwrap_or(1);
-                            if ui.small_button("+").on_hover_text("Bring forward (z-index +1)").clicked() {
-                                let html = dw_engine::api_style_set(&self.html_text(), id, "z-index", &(z + 1).to_string());
+                            if ui
+                                .small_button("+")
+                                .on_hover_text("Bring forward (z-index +1)")
+                                .clicked()
+                            {
+                                let html = dw_engine::api_style_set(
+                                    &self.html_text(),
+                                    id,
+                                    "z-index",
+                                    &(z + 1).to_string(),
+                                );
                                 self.set_html(html);
                             }
                             ui.label(RichText::new(z.to_string()).monospace().size(9.0));
-                            if ui.small_button("-").on_hover_text("Send backward (z-index -1)").clicked() {
-                                let html = dw_engine::api_style_set(&self.html_text(), id, "z-index", &(z - 1).to_string());
+                            if ui
+                                .small_button("-")
+                                .on_hover_text("Send backward (z-index -1)")
+                                .clicked()
+                            {
+                                let html = dw_engine::api_style_set(
+                                    &self.html_text(),
+                                    id,
+                                    "z-index",
+                                    &(z - 1).to_string(),
+                                );
                                 self.set_html(html);
                             }
                         });
@@ -3340,13 +4421,24 @@ impl App {
                     .size(9.5)
                     .color(theme::TEXT_DIM),
             );
-            ui.label(RichText::new(format!("{} — not connected", srv.host)).size(8.5).color(theme::TEXT_FAINT).monospace());
+            ui.label(
+                RichText::new(format!("{} — not connected", srv.host))
+                    .size(8.5)
+                    .color(theme::TEXT_FAINT)
+                    .monospace(),
+            );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Connect to Server…").size(9.5)).clicked() {
+                if ui
+                    .button(RichText::new("Connect to Server…").size(9.5))
+                    .clicked()
+                {
                     self.dialog = crate::Dialog::ConnectServer;
                 }
-                if ui.button(RichText::new("Define Servers…").size(9.5)).clicked() {
+                if ui
+                    .button(RichText::new("Define Servers…").size(9.5))
+                    .clicked()
+                {
                     self.dialog = crate::Dialog::DefineServers;
                 }
             });
@@ -3382,7 +4474,12 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.add_space(depth as f32 * 12.0);
                                 if ui
-                                    .selectable_label(selected, RichText::new(format!("{icon} {}", node.name)).monospace().size(9.0))
+                                    .selectable_label(
+                                        selected,
+                                        RichText::new(format!("{icon} {}", node.name))
+                                            .monospace()
+                                            .size(9.0),
+                                    )
                                     .clicked()
                                 {
                                     if selected {
@@ -3396,7 +4493,10 @@ impl App {
                     }
                 });
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Open transfer window").size(9.0)).clicked() {
+                if ui
+                    .button(RichText::new("Open transfer window").size(9.0))
+                    .clicked()
+                {
                     self.dialog = crate::Dialog::ConnectServer;
                 }
                 if ui.button(RichText::new("Disconnect").size(9.0)).clicked() {
@@ -3442,15 +4542,28 @@ impl App {
                         for (path, name) in &images {
                             ui.group(|ui| {
                                 ui.vertical_centered(|ui| {
-                                    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| name.clone());
+                                    let stem = path
+                                        .file_stem()
+                                        .map(|s| s.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| name.clone());
                                     let tex = self.assets_texture(ui.ctx(), path);
                                     if let Some(tex) = tex {
                                         ui.add(egui::Image::new(egui::ImageSource::Texture(
-                                            egui::load::SizedTexture::new(tex.id(), vec2(96.0, 56.0)),
+                                            egui::load::SizedTexture::new(
+                                                tex.id(),
+                                                vec2(96.0, 56.0),
+                                            ),
                                         )));
                                     } else {
-                                        let (rect, _) = ui.allocate_exact_size(Vec2::new(96.0, 56.0), Sense::hover());
-                                        ui.painter().rect_filled(rect, 2.0, Color32::from_rgb(0x33, 0x33, 0x33));
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(96.0, 56.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            2.0,
+                                            Color32::from_rgb(0x33, 0x33, 0x33),
+                                        );
                                         ui.painter().text(
                                             rect.center(),
                                             Align2::CENTER_CENTER,
@@ -3462,7 +4575,8 @@ impl App {
                                     let label: String = name.chars().take(22).collect();
                                     ui.label(RichText::new(label).size(8.0).color(theme::TEXT_DIM));
                                     if ui.small_button("+ Insert").clicked() {
-                                        let rel = pathdiff(path, &self.root).unwrap_or_else(|| name.clone());
+                                        let rel = pathdiff(path, &self.root)
+                                            .unwrap_or_else(|| name.clone());
                                         let snippet = format!("<img src=\"{rel}\" alt=\"{stem}\">");
                                         self.insert_html(&snippet);
                                     }
@@ -3474,7 +4588,11 @@ impl App {
             });
     }
 
-    fn assets_texture(&mut self, ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
+    fn assets_texture(
+        &mut self,
+        ctx: &egui::Context,
+        path: &std::path::Path,
+    ) -> Option<egui::TextureHandle> {
         let key = path.display().to_string();
         if let Some(entry) = self.textures.get(&key) {
             return entry.clone();
@@ -3494,12 +4612,20 @@ impl App {
         let active = self.tabs.get(self.active).map(|t| (t.path.clone(), t.kind));
         let Some((path, kind)) = active else {
             ui.add_space(6.0);
-            ui.label(RichText::new("Open an HTML page to compare its live and saved states.").size(9.0).color(theme::TEXT_FAINT));
+            ui.label(
+                RichText::new("Open an HTML page to compare its live and saved states.")
+                    .size(9.0)
+                    .color(theme::TEXT_FAINT),
+            );
             return;
         };
         if kind != 0 {
             ui.add_space(6.0);
-            ui.label(RichText::new("Open an HTML page to compare live vs built.").size(9.0).color(theme::TEXT_FAINT));
+            ui.label(
+                RichText::new("Open an HTML page to compare live vs built.")
+                    .size(9.0)
+                    .color(theme::TEXT_FAINT),
+            );
             return;
         }
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -3508,8 +4634,16 @@ impl App {
             _ => std::fs::read_to_string(&path).ok(),
         };
         self.saved_html_cache = saved.map(|text| (path.clone(), text));
-        let saved_html = self.saved_html_cache.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
-        let built_html = self.tabs.get(self.active).map(|t| t.text.clone()).unwrap_or_default();
+        let saved_html = self
+            .saved_html_cache
+            .as_ref()
+            .map(|(_, t)| t.clone())
+            .unwrap_or_default();
+        let built_html = self
+            .tabs
+            .get(self.active)
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
         let css = self.composite_css();
 
         ui.horizontal(|ui| {
@@ -3567,7 +4701,9 @@ impl App {
 }
 
 fn ruler_step(scale: f32) -> f32 {
-    const STEPS: [f32; 12] = [1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0];
+    const STEPS: [f32; 12] = [
+        1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0,
+    ];
     for step in STEPS {
         if step * scale >= 42.0 {
             return step;
@@ -3586,8 +4722,16 @@ fn parse_hex_color(s: &str) -> Color32 {
             let b = (v & 0xf) as u8;
             Color32::from_rgb((r << 4) | r, (g << 4) | g, (b << 4) | b)
         }
-        6 => Color32::from_rgb(((v >> 16) & 0xff) as u8, ((v >> 8) & 0xff) as u8, (v & 0xff) as u8),
-        _ => Color32::from_rgb(((v >> 24) & 0xff) as u8, ((v >> 16) & 0xff) as u8, ((v >> 8) & 0xff) as u8),
+        6 => Color32::from_rgb(
+            ((v >> 16) & 0xff) as u8,
+            ((v >> 8) & 0xff) as u8,
+            (v & 0xff) as u8,
+        ),
+        _ => Color32::from_rgb(
+            ((v >> 24) & 0xff) as u8,
+            ((v >> 16) & 0xff) as u8,
+            ((v >> 8) & 0xff) as u8,
+        ),
     }
 }
 
@@ -3597,18 +4741,24 @@ fn pathdiff(path: &std::path::Path, root: &std::path::Path) -> Option<String> {
 }
 
 fn section_header(ui: &mut Ui, title: &str, right: &str, open: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), 24.0),
-        Sense::click(),
-    );
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
     let p = ui.painter();
-    p.rect_filled(r, 0, theme::PANEL);
+    theme::vgrad(
+        p,
+        r,
+        Color32::from_rgb(0x32, 0x35, 0x3a),
+        Color32::from_rgb(0x28, 0x2a, 0x2f),
+    );
+    p.line_segment(
+        [r.left_top(), r.right_top()],
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
+    );
     p.line_segment(
         [r.left_bottom(), r.right_bottom()],
         Stroke::new(1.0, theme::BORDER),
     );
     if resp.hovered() {
-        p.rect_filled(r, 0, Color32::from_rgb(0x31, 0x31, 0x31));
+        p.rect_filled(r, 0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
     }
     let c = Pos2::new(r.left() + 10.0, r.center().y);
     let tri = if open {
@@ -3624,7 +4774,11 @@ fn section_header(ui: &mut Ui, title: &str, right: &str, open: bool) -> egui::Re
             Pos2::new(c.x - 2.0, c.y + 3.5),
         ]
     };
-    p.add(egui::Shape::convex_polygon(tri, theme::TEXT_FAINT, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(
+        tri,
+        theme::TEXT_FAINT,
+        Stroke::NONE,
+    ));
     p.text(
         Pos2::new(r.left() + 20.0, r.center().y),
         Align2::LEFT_CENTER,
@@ -3645,18 +4799,24 @@ fn section_header(ui: &mut Ui, title: &str, right: &str, open: bool) -> egui::Re
 /// A CSS Designer accordion heading: a minus sign and the group name on a
 /// slightly raised 30px strip.
 fn css_group_header(ui: &mut Ui, title: &str) {
-    let (r, resp) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), 30.0),
-        Sense::click(),
-    );
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
     let p = ui.painter();
-    p.rect_filled(r, 0, theme::PANEL);
+    theme::vgrad(
+        p,
+        r,
+        Color32::from_rgb(0x34, 0x37, 0x3d),
+        Color32::from_rgb(0x29, 0x2b, 0x30),
+    );
+    p.line_segment(
+        [r.left_top(), r.right_top()],
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
+    );
     p.line_segment(
         [r.left_bottom(), r.right_bottom()],
         Stroke::new(1.0, theme::BORDER),
     );
     if resp.hovered() {
-        p.rect_filled(r, 0, Color32::from_rgb(0x30, 0x30, 0x30));
+        p.rect_filled(r, 0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
     }
     let c = Pos2::new(r.left() + 13.0, r.center().y);
     p.line_segment(
@@ -3690,11 +4850,7 @@ fn file_color(kind: u8) -> Color32 {
 /// Badge colour chosen from the file extension first, so pages, styles,
 /// scripts and server files each keep one recognisable hue.
 fn file_tint(name: &str, kind: u8) -> Color32 {
-    let ext = name
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "html" | "htm" | "xhtml" | "shtml" => Color32::from_rgb(0xE0, 0x7A, 0x45),
         "css" | "scss" | "less" => Color32::from_rgb(0x4E, 0x8F, 0xE0),
@@ -3707,17 +4863,15 @@ fn file_tint(name: &str, kind: u8) -> Color32 {
     }
 }
 
-
 /// True for files the Files panel can show as a picture. SVG is included in
 /// the type badge but not decoded here: it is a text format, so it keeps the
 /// chip unless the raster loader understands it.
 fn is_picture(name: &str) -> bool {
-    let ext = name
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico")
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico"
+    )
 }
 
 /// Decode one picture into a small texture for the Files panel. Files bigger
@@ -3746,11 +4900,7 @@ fn load_thumbnail(ctx: &Context, path: &std::path::Path) -> Option<egui::Texture
 
 /// Short mark painted inside a Files-panel file glyph.
 fn file_mark(name: &str) -> &'static str {
-    let ext = name
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "html" | "htm" | "xhtml" => "</>",
         "css" => "#",
@@ -3762,5 +4912,3 @@ fn file_mark(name: &str) -> &'static str {
         _ => "DOC",
     }
 }
-
-fn _unused(_: &Context) {}

@@ -4,8 +4,9 @@
 //! writes files on its own. The person's messages and the model's replies stay
 //! in the window until they press "Insert into editor" or copy one.
 //!
-//! Requests run on a background thread with a five-minute timeout, so a 32k
-//! pre-fill never freezes the workspace.
+//! Requests run on a background thread and stream their pieces back, so a
+//! 32k pre-fill never freezes the workspace and the person can watch the
+//! model think and type.
 
 use std::sync::mpsc::Receiver;
 
@@ -14,14 +15,17 @@ use eframe::egui::{
     TextEdit, Vec2,
 };
 
-use crate::theme;
 use crate::App;
+use crate::stream::{self, StreamEvent, StreamRequest};
+use crate::theme;
 
 #[derive(Clone)]
 pub struct ChatMessage {
     /// 0 = the person, 1 = the model, 2 = a problem notice.
     pub role: u8,
     pub text: String,
+    /// The reasoning the model wrote before its answer, when it offered any.
+    pub thinking: String,
     /// Seconds the reply took, shown in the small print under a reply.
     pub took: Option<u64>,
 }
@@ -32,9 +36,16 @@ pub struct ChatState {
     pub input: String,
     /// Attach the open file and the selected element to each question.
     pub attach: bool,
-    pub pending: Option<Receiver<Result<String, String>>>,
+    pub pending: Option<Receiver<StreamEvent>>,
     pub started: Option<std::time::Instant>,
     pub last_endpoint: String,
+    /// The reasoning and the answer as they arrive, before the reply is
+    /// finished and added to the conversation.
+    pub live_think: String,
+    pub live_text: String,
+    pub connected: bool,
+    /// 0 waiting for the first token, 1 thinking, 2 writing.
+    pub phase: u8,
 }
 
 impl Default for ChatState {
@@ -47,6 +58,10 @@ impl Default for ChatState {
             pending: None,
             started: None,
             last_endpoint: String::new(),
+            live_think: String::new(),
+            live_text: String::new(),
+            connected: false,
+            phase: 0,
         }
     }
 }
@@ -122,6 +137,7 @@ impl App {
         self.chat.messages.push(ChatMessage {
             role: 0,
             text: prompt,
+            thinking: String::new(),
             took: None,
         });
         self.chat.input.clear();
@@ -146,117 +162,148 @@ impl App {
             wire.push(serde_json::json!({ "role": role, "content": message.text }));
         }
 
-        let provider = self.ai.provider;
-        let (url, model, key) = if provider == 2 {
+        let provider = if self.ai.provider == 2 { 2 } else { 1 };
+        let (base, model, key, url_label) = if provider == 2 {
             (
+                self.ai.remote_base.trim_end_matches('/').to_string(),
+                self.ai.remote_model.clone(),
+                self.ai.remote_key.clone(),
                 format!(
                     "{}/chat/completions",
                     self.ai.remote_base.trim_end_matches('/')
                 ),
-                self.ai.remote_model.clone(),
-                self.ai.remote_key.clone(),
             )
         } else {
             (
-                format!("{}/api/chat", self.ai.ollama_host.trim_end_matches('/')),
+                self.ai.ollama_host.trim_end_matches('/').to_string(),
                 self.ai.ollama_model.clone(),
                 String::new(),
+                format!("{}/api/chat", self.ai.ollama_host.trim_end_matches('/')),
             )
         };
-        self.chat.last_endpoint = if provider == 2 {
-            format!("{}  ·  {}", url, model)
-        } else {
-            format!("{}  ·  {}", url, model)
-        };
+        self.chat.last_endpoint = format!("{url_label}  ·  {model}");
 
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let out = (|| -> Result<String, String> {
-                let mut req = ureq::post(&url)
-                    .timeout(std::time::Duration::from_secs(300))
-                    .set("Content-Type", "application/json");
-                if !key.trim().is_empty() {
-                    req = req.set("Authorization", &format!("Bearer {}", key.trim()));
-                }
-                let body = if provider == 2 {
-                    serde_json::json!({
-                        "model": model,
-                        "temperature": 0.7,
-                        "messages": wire,
-                    })
-                } else {
-                    serde_json::json!({
-                        "model": model,
-                        "stream": false,
-                        "messages": wire,
-                    })
-                };
-                let mut resp = req
-                    .send_json(body)
-                    .map_err(|e| format!("The model did not answer within 300 s ({e}). Check the server address in AI ▸ AI Provider Settings."))?;
-                let v: serde_json::Value = resp
-                    .into_json()
-                    .map_err(|e| format!("Could not read the model's reply: {e}"))?;
-                if provider == 2 {
-                    v.get("choices")
-                        .and_then(|c| c.get(0))
-                        .and_then(|c| c.get("message"))
-                        .and_then(|m| m.get("content"))
-                        .and_then(|c| c.as_str())
-                        .map(str::to_string)
-                        .ok_or_else(|| "The API reply had no message content.".to_string())
-                } else {
-                    v.get("message")
-                        .and_then(|m| m.get("content"))
-                        .and_then(|c| c.as_str())
-                        .map(str::to_string)
-                        .or_else(|| v.get("response").and_then(|c| c.as_str()).map(str::to_string))
-                        .ok_or_else(|| "The model's reply had no message content.".to_string())
-                }
-            })();
-            let _ = tx.send(out);
-        });
-        self.chat.pending = Some(rx);
+        let request = StreamRequest {
+            provider,
+            base,
+            model,
+            key,
+            messages: wire,
+            think: self.ai.think,
+            timeout: std::time::Duration::from_secs(self.ai.timeout_secs),
+        };
+        self.chat.live_think.clear();
+        self.chat.live_text.clear();
+        self.chat.connected = false;
+        self.chat.phase = 0;
+        self.chat.pending = Some(stream::start(request));
         self.chat.started = Some(std::time::Instant::now());
     }
 
     /// Advance the chat: collect a finished reply without blocking the frame.
     pub fn chat_poll(&mut self, ctx: &Context) {
-        let Some(rx) = &self.chat.pending else { return };
-        match rx.try_recv() {
-            Ok(Ok(text)) => {
-                let took = self.chat.started.map(|s| s.elapsed().as_secs());
-                self.chat.messages.push(ChatMessage {
-                    role: 1,
-                    text,
-                    took,
-                });
-                self.chat.pending = None;
-                self.chat.started = None;
-                ctx.request_repaint();
+        let Some(rx) = &self.chat.pending else {
+            return;
+        };
+        // Collect everything that arrived this frame before touching state.
+        let mut events = Vec::new();
+        let mut disconnected = false;
+        loop {
+            match rx.try_recv() {
+                Ok(event) => events.push(event),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
             }
-            Ok(Err(message)) => {
-                self.chat.messages.push(ChatMessage {
-                    role: 2,
-                    text: message,
-                    took: None,
-                });
-                self.chat.pending = None;
-                self.chat.started = None;
-                ctx.request_repaint();
+        }
+
+        let mut finished: Option<Result<(), String>> = None;
+        for event in events {
+            match event {
+                StreamEvent::Connected => {
+                    self.chat.connected = true;
+                    self.chat.phase = 0;
+                }
+                StreamEvent::Think(text) => {
+                    self.chat.live_think.push_str(&text);
+                    self.chat.phase = 1;
+                }
+                StreamEvent::Text(text) => {
+                    self.chat.live_text.push_str(&text);
+                    self.chat.phase = 2;
+                }
+                StreamEvent::Done => {
+                    finished = Some(Ok(()));
+                    break;
+                }
+                StreamEvent::Error(message) => {
+                    finished = Some(Err(message));
+                    break;
+                }
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(220));
+        }
+        if disconnected && finished.is_none() {
+            finished = Some(Err("The request thread ended without a reply.".into()));
+        }
+
+        if let Some(result) = finished {
+            let took = self.chat.started.map(|s| s.elapsed().as_secs());
+            let thinking = std::mem::take(&mut self.chat.live_think);
+            let text = std::mem::take(&mut self.chat.live_text);
+            self.chat.pending = None;
+            self.chat.started = None;
+            self.chat.connected = false;
+            self.chat.phase = 0;
+            match result {
+                Ok(()) if !text.trim().is_empty() => {
+                    self.chat.messages.push(ChatMessage {
+                        role: 1,
+                        text,
+                        thinking,
+                        took,
+                    });
+                }
+                Ok(()) if !thinking.trim().is_empty() => {
+                    self.chat.messages.push(ChatMessage {
+                        role: 2,
+                        text: "The model wrote its thinking but no answer. Try asking again."
+                            .into(),
+                        thinking: String::new(),
+                        took,
+                    });
+                }
+                Ok(()) => {
+                    self.chat.messages.push(ChatMessage {
+                        role: 2,
+                        text: "The model finished without writing anything. It may still be loading; try again in a moment."
+                            .into(),
+                        thinking: String::new(),
+                        took,
+                    });
+                }
+                Err(message) => {
+                    if !text.trim().is_empty() {
+                        // Keep what did arrive, then explain the stop.
+                        self.chat.messages.push(ChatMessage {
+                            role: 1,
+                            text,
+                            thinking,
+                            took,
+                        });
+                    }
+                    self.chat.messages.push(ChatMessage {
+                        role: 2,
+                        text: message,
+                        thinking: String::new(),
+                        took: None,
+                    });
+                }
             }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.chat.messages.push(ChatMessage {
-                    role: 2,
-                    text: "The request thread ended without a reply.".into(),
-                    took: None,
-                });
-                self.chat.pending = None;
-                self.chat.started = None;
-            }
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
     }
 
@@ -273,13 +320,17 @@ impl App {
         let mut insert: Option<String> = None;
         let endpoint = self.chat_endpoint();
         let pending_secs = self.chat.started.map(|s| s.elapsed().as_secs());
+        // Chat runs on Ollama unless the remote API is selected, so its model
+        // drop down follows that choice.
+        let chat_provider = if self.ai.provider == 2 { 2 } else { 1 };
+        self.ai.ensure_models_for(chat_provider);
 
         egui::Window::new("AI Chat")
             .id(Id::new("dw_ai_chat"))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size(Vec2::new(440.0, 580.0))
+            .default_size(Vec2::new(460.0, 620.0))
             .default_pos(Pos2::new(460.0, 120.0))
             .min_width(340.0)
             .min_height(320.0)
@@ -303,8 +354,19 @@ impl App {
                             .color(theme::TEXT_FAINT),
                     );
                 });
+                if crate::dialogs::model_picker(ui, &mut self.ai, chat_provider, "chat") {
+                    self.ai.save(&crate::config_dir());
+                }
+                ui.horizontal(|ui| {
+                    if crate::dialogs::wait_picker(ui, &mut self.ai, "chat") {
+                        self.ai.save(&crate::config_dir());
+                    }
+                    if crate::dialogs::thinking_toggle(ui, &mut self.ai) {
+                        self.ai.save(&crate::config_dir());
+                    }
+                });
                 ui.label(
-                    RichText::new("Raw chat with your local model — replies change nothing until you insert them.")
+                    RichText::new("Raw chat with your local model — its thinking and reply appear as they are written, and nothing changes until you insert a reply.")
                         .size(8.5)
                         .color(theme::TEXT_FAINT),
                 );
@@ -327,9 +389,9 @@ impl App {
                             );
                         }
                         for index in 0..self.chat.messages.len() {
-                            let (role, text, took) = {
+                            let (role, text, thinking, took) = {
                                 let m = &self.chat.messages[index];
-                                (m.role, m.text.clone(), m.took)
+                                (m.role, m.text.clone(), m.thinking.clone(), m.took)
                             };
                             let (name, color) = match role {
                                 0 => ("YOU", Color32::from_rgb(0x9d, 0xcf, 0x94)),
@@ -338,6 +400,9 @@ impl App {
                             };
                             ui.add_space(4.0);
                             ui.label(RichText::new(name).size(8.5).strong().color(color));
+                            if !thinking.is_empty() {
+                                stream_thinking(ui, &thinking, &format!("chat-think-{index}"), false);
+                            }
                             let fill = match role {
                                 0 => theme::PANEL_ALT,
                                 1 => theme::PANEL,
@@ -394,16 +459,81 @@ impl App {
                         }
                         if let Some(secs) = pending_secs {
                             ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                ui.spinner();
+                            ui.label(
+                                RichText::new("MODEL")
+                                    .size(8.5)
+                                    .strong()
+                                    .color(Color32::from_rgb(0x8a, 0xb4, 0xd8)),
+                            );
+                            if self.chat.live_think.is_empty() && self.chat.live_text.is_empty() {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    let state = if self.chat.connected {
+                                        "Connected — waiting for the first token…"
+                                    } else {
+                                        "Sending the question…"
+                                    };
+                                    ui.label(
+                                        RichText::new(format!("{state} {secs} s"))
+                                            .size(10.0)
+                                            .color(theme::TEXT_DIM),
+                                    );
+                                });
                                 ui.label(
                                     RichText::new(format!(
-                                        "Waiting for the model… {secs} s (up to 5 minutes)"
+                                        "It may load the model before answering. The wait limit is {} of silence, and the window stays usable.",
+                                        crate::ai::wait_words(self.ai.timeout_secs)
                                     ))
-                                    .size(10.0)
-                                    .color(theme::TEXT_DIM),
+                                    .size(8.5)
+                                    .color(theme::TEXT_FAINT),
                                 );
-                            });
+                                if secs >= 45 {
+                                    ui.label(
+                                        RichText::new("Large local models can spend minutes reading the page before the first word.")
+                                            .size(8.5)
+                                            .color(theme::TEXT_FAINT),
+                                    );
+                                }
+                            } else {
+                                if !self.chat.live_think.is_empty() {
+                                    stream_thinking(ui, &self.chat.live_think, "chat-think-live", true);
+                                }
+                                if !self.chat.live_text.is_empty() {
+                                    egui::Frame::NONE
+                                        .fill(theme::PANEL)
+                                        .inner_margin(Margin::symmetric(8, 6))
+                                        .corner_radius(3.0)
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!(
+                                                        "{} |",
+                                                        self.chat.live_text
+                                                    ))
+                                                    .size(10.5)
+                                                    .color(theme::TEXT),
+                                                )
+                                                .wrap(),
+                                            );
+                                        });
+                                }
+                                let phase = match self.chat.phase {
+                                    1 => "Thinking",
+                                    2 => "Writing",
+                                    _ => "Starting",
+                                };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{phase}… {secs} s · {} characters · {} of silence allowed",
+                                        self.chat.live_text.chars().count()
+                                            + self.chat.live_think.chars().count(),
+                                        crate::ai::wait_words(self.ai.timeout_secs)
+                                    ))
+                                    .size(8.5)
+                                    .color(theme::TEXT_FAINT),
+                                );
+                            }
                         }
                     });
 
@@ -467,11 +597,25 @@ impl App {
             self.chat.messages.clear();
         }
         if stop {
+            let thinking = std::mem::take(&mut self.chat.live_think);
+            let text = std::mem::take(&mut self.chat.live_text);
             self.chat.pending = None;
             self.chat.started = None;
+            self.chat.connected = false;
+            self.chat.phase = 0;
+            if !text.trim().is_empty() {
+                self.chat.messages.push(ChatMessage {
+                    role: 1,
+                    text,
+                    thinking,
+                    took: None,
+                });
+            }
             self.chat.messages.push(ChatMessage {
                 role: 2,
-                text: "Stopped waiting. The server may still finish the request.".into(),
+                text: "Stopped reading. The server may keep generating; the rest is discarded."
+                    .into(),
+                thinking: String::new(),
                 took: None,
             });
         }
@@ -486,6 +630,41 @@ impl App {
             self.insert_editor_text(&text);
         }
     }
+}
+
+/// A model's reasoning, folded away once the answer is finished and open
+/// with a live cursor while it is still being written.
+fn stream_thinking(ui: &mut egui::Ui, text: &str, id: &str, live: bool) {
+    egui::CollapsingHeader::new(
+        RichText::new(if live { "Thinking (live)" } else { "Thinking" })
+            .size(9.0)
+            .color(theme::TEXT_DIM),
+    )
+    .id_salt(id)
+    .default_open(live)
+    .show(ui, |ui| {
+        egui::Frame::NONE
+            .fill(theme::PANEL_ALT)
+            .inner_margin(Margin::symmetric(8, 5))
+            .corner_radius(3.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ScrollArea::vertical()
+                    .id_salt((id, "scroll"))
+                    .max_height(if live { 130.0 } else { 220.0 })
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text)
+                                    .monospace()
+                                    .size(9.0)
+                                    .color(theme::TEXT_DIM),
+                            )
+                            .wrap(),
+                        );
+                    });
+            });
+    });
 }
 
 /// Small helper for tests and future panels: the role label of a message.

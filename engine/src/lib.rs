@@ -111,7 +111,6 @@ struct Attr {
     name: String,
     value: String,
     name_start: usize,
-    attr_start: usize,
     value_start: usize,
     value_end: usize,
     has_value: bool,
@@ -210,6 +209,25 @@ fn parse(src: &str) -> Parsed {
             continue;
         }
 
+        // ColdFusion comment <!--- ... --->. Checked before the HTML comment
+        // below so the extra dash does not leave a stray ">" behind.
+        if src[i..].starts_with("<!---") {
+            let end = src[i + 5..]
+                .find("--->")
+                .map(|p| i + 5 + p + 4)
+                .unwrap_or(len);
+            let inner_end = end.saturating_sub(4).max(i + 5);
+            let mut n = Node::new("#comment", 2, cur, i);
+            n.end = end;
+            n.inner_end = end;
+            n.text = src[i + 5..inner_end].to_string();
+            let id = nodes.len();
+            nodes.push(n);
+            nodes[cur].children.push(id);
+            i = end;
+            continue;
+        }
+
         // comment
         if src[i..].starts_with("<!--") {
             let end = src[i + 4..]
@@ -251,6 +269,47 @@ fn parse(src: &str) -> Parsed {
                 .map(|p| p + 2)
                 .unwrap_or(len);
             let mut n = Node::new("#php", 2, cur, i);
+            n.end = end;
+            n.inner_end = end;
+            n.text = src[i..end].to_string();
+            let id = nodes.len();
+            nodes.push(n);
+            nodes[cur].children.push(id);
+            i = end;
+            continue;
+        }
+
+        // JSP / ASP scriptlet. Treated like a PHP block: opaque, invisible and
+        // byte-for-byte preserved, so <% ... %> cannot invent fake elements.
+        if src[i..].starts_with("<%") {
+            let end = find_ci(src, "%>", i + 2)
+                .map(|p| p + 2)
+                .unwrap_or(len);
+            let mut n = Node::new("#server", 2, cur, i);
+            n.end = end;
+            n.inner_end = end;
+            n.text = src[i..end].to_string();
+            let id = nodes.len();
+            nodes.push(n);
+            nodes[cur].children.push(id);
+            i = end;
+            continue;
+        }
+
+        // ColdFusion tags (<cfif>, </cfoutput>, <cfset ...>). They are server
+        // instructions, not HTML, so they stay opaque while the markup between
+        // them still parses and previews normally.
+        let cf_open = src[i..]
+            .get(..3)
+            .map(|s| s.eq_ignore_ascii_case("<cf"))
+            .unwrap_or(false);
+        let cf_close = src[i..]
+            .get(..4)
+            .map(|s| s.eq_ignore_ascii_case("</cf"))
+            .unwrap_or(false);
+        if cf_open || cf_close {
+            let end = src[i..].find('>').map(|p| i + p + 1).unwrap_or(len);
+            let mut n = Node::new("#server", 2, cur, i);
             n.end = end;
             n.inner_end = end;
             n.text = src[i..end].to_string();
@@ -336,7 +395,6 @@ fn parse(src: &str) -> Parsed {
                     j += 1;
                     continue;
                 }
-                let attr_start = j;
                 let an_start = j;
                 while j < len && !b[j].is_ascii_whitespace() && b[j] != b'=' && b[j] != b'>' && b[j] != b'/' {
                     j += 1;
@@ -384,7 +442,6 @@ fn parse(src: &str) -> Parsed {
                     name: src[an_start..an_end].to_string(),
                     value,
                     name_start: an_start,
-                    attr_start,
                     value_start,
                     value_end,
                     has_value,
@@ -1508,7 +1565,10 @@ pub extern "C" fn engine_select_at(ptr: *const u8, len: usize, unit_offset: u32)
 #[derive(Clone)]
 struct Rule {
     selector: String,
-    body_start: usize,
+    /// The `@media` condition this rule sits inside, or empty for a top-level
+    /// rule. Rules nested in a breakpoint are kept so the CSS Designer can
+    /// show and edit them, but they are never applied as unconditional styles.
+    media: String,
     body_end: usize,
     start: usize,
     end: usize,
@@ -1530,57 +1590,89 @@ fn strip_leading_css_comments(selector: &str) -> String {
 }
 
 fn parse_css(css: &str) -> Vec<Rule> {
-    let b = css.as_bytes();
     let mut rules = Vec::new();
-    let mut i = 0usize;
-    while i < b.len() {
+    parse_css_block(css, 0, css.len(), "", &mut rules);
+    rules
+}
+
+/// Walk one brace-delimited region of a stylesheet. `@media` blocks are opened
+/// recursively so their rules are returned with the breakpoint attached;
+/// other at-rules (@font-face, @supports, imports…) are skipped as before.
+fn parse_css_block(css: &str, from: usize, to: usize, media: &str, rules: &mut Vec<Rule>) {
+    let b = css.as_bytes();
+    let to = to.min(b.len());
+    let mut i = from;
+    while i < to {
         loop {
-            while i < b.len() && b[i].is_ascii_whitespace() {
+            while i < to && b[i].is_ascii_whitespace() {
                 i += 1;
             }
-            if i + 1 < b.len() && b[i] == b'/' && b[i + 1] == b'*' {
-                if let Some(p) = css[i + 2..].find("*/") {
+            if i + 1 < to && b[i] == b'/' && b[i + 1] == b'*' {
+                if let Some(p) = css[i + 2..to].find("*/") {
                     i = i + 2 + p + 2;
                     continue;
                 }
             }
             break;
         }
-        if i >= b.len() {
+        if i >= to {
             break;
         }
         if b[i] == b'@' {
-            // at-rules: skip to ; or matching }
+            // At-rule: read its prelude, then either stop at the semicolon
+            // (@import) or walk to the matching closing brace.
+            let at_start = i;
+            let mut j = i;
+            while j < to && b[j] != b'{' && b[j] != b';' {
+                j += 1;
+            }
+            if j >= to {
+                break;
+            }
+            if b[j] == b';' {
+                i = j + 1;
+                continue;
+            }
             let mut depth = 0i32;
-            while i < b.len() {
-                if b[i] == b'{' {
+            let mut k = j;
+            while k < to {
+                if b[k] == b'{' {
                     depth += 1;
-                } else if b[i] == b'}' {
+                } else if b[k] == b'}' {
                     depth -= 1;
                     if depth <= 0 {
-                        i += 1;
                         break;
                     }
-                } else if b[i] == b';' && depth == 0 {
-                    i += 1;
-                    break;
                 }
-                i += 1;
+                k += 1;
             }
+            let close = k.min(to);
+            let header = css[at_start..j].trim();
+            let is_media = header.len() >= 6 && header[..6].eq_ignore_ascii_case("@media");
+            if is_media {
+                let cond = header[6..].trim();
+                let nested = if media.trim().is_empty() {
+                    cond.to_string()
+                } else {
+                    format!("{} and {}", media.trim(), cond)
+                };
+                parse_css_block(css, j + 1, close, &nested, rules);
+            }
+            i = (close + 1).min(to);
             continue;
         }
         let start = i;
-        let brace = match css[i..].find('{') {
+        let brace = match css[i..to].find('{') {
             Some(p) => i + p,
             None => break,
         };
         let selector = strip_leading_css_comments(css[start..brace].trim());
         let body_start = brace + 1;
-        let body_end = css[body_start..]
+        let body_end = css[body_start..to]
             .find('}')
             .map(|p| body_start + p)
-            .unwrap_or(b.len());
-        let end = (body_end + 1).min(b.len());
+            .unwrap_or(to);
+        let end = (body_end + 1).min(to);
         let mut decls = Vec::new();
         let mut j = body_start;
         while j < body_end {
@@ -1629,7 +1721,7 @@ fn parse_css(css: &str) -> Vec<Rule> {
         }
         rules.push(Rule {
             selector,
-            body_start,
+            media: media.to_string(),
             body_end,
             start,
             end,
@@ -1637,7 +1729,6 @@ fn parse_css(css: &str) -> Vec<Rule> {
         });
         i = end;
     }
-    rules
 }
 
 fn clean_value(v: &str) -> String {
@@ -1650,7 +1741,7 @@ pub extern "C" fn engine_css_props(ptr: *const u8, len: usize, sptr: *const u8, 
     let selector = text(sptr, slen);
     let rules = parse_css(css);
     let mut props: Vec<(String, String)> = Vec::new();
-    for r in rules.iter() {
+    for r in rules.iter().filter(|r| r.media.is_empty()) {
         for sel in r.selector.split(',') {
             if sel.trim() == selector.trim() {
                 for (name, _, vs, ve) in r.decls.iter() {
@@ -1684,7 +1775,7 @@ pub extern "C" fn engine_css_rules(ptr: *const u8, len: usize) -> u32 {
     let css = text(ptr, len);
     let rules = parse_css(css);
     let mut s = String::from("{\"rules\":[");
-    for (i, r) in rules.iter().enumerate() {
+    for (i, r) in rules.iter().filter(|r| r.media.is_empty()).enumerate() {
         if i > 0 {
             s.push(',');
         }
@@ -1728,7 +1819,9 @@ pub extern "C" fn engine_css_set(
     let prop = text(pptr, plen);
     let value = text(vptr, vlen);
     let rules = parse_css(css);
-    if let Some(r) = rules.iter().rev().find(|r| r.selector.split(',').any(|x| x.trim() == selector)) {
+    if let Some(r) = rules.iter().rev().find(|r| {
+        r.media.is_empty() && r.selector.split(',').any(|x| x.trim() == selector)
+    }) {
         if let Some((_, _, vs, ve)) = r.decls.iter().rev().find(|(n, _, _, _)| n.eq_ignore_ascii_case(prop)) {
             set_out(replace_range(css, *vs, *ve, value));
             return 0;
@@ -1848,26 +1941,45 @@ pub extern "C" fn engine_complete(ptr: *const u8, len: usize, unit_offset: u32, 
             "alt", "class", "content", "data-", "height", "href", "id", "lang", "rel", "src",
             "style", "title", "type", "width",
         ];
+        const SNIPPETS: &[(&str, &str)] = &[
+            ("doctype", "<!DOCTYPE html>\n"),
+            ("linkcss", "<link rel=\"stylesheet\" href=\"styles.css\">"),
+            (
+                "navlist",
+                "<nav>\n\t<ul>\n\t\t<li><a href=\"#\">Item</a></li>\n\t</ul>\n</nav>",
+            ),
+            (
+                "card",
+                "<article class=\"card\">\n\t<h2>Title</h2>\n\t<p>Text</p>\n</article>",
+            ),
+            (
+                "formgroup",
+                "<div class=\"form-group\">\n\t<label for=\"field\">Label</label>\n\t<input id=\"field\" name=\"field\" type=\"text\">\n</div>",
+            ),
+        ];
         let in_tag = before.rfind('<').map(|p| p > before.rfind('>').unwrap_or(0)).unwrap_or(false);
+        let word = before
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .next()
+            .unwrap_or("");
+        if !in_tag {
+            for (name, body) in SNIPPETS {
+                if word.len() >= 2 && name.starts_with(word) {
+                    items.push(body.to_string());
+                }
+            }
+        }
         if in_tag && before.ends_with(' ') {
             for a in ATTRS {
                 items.push(a.to_string());
             }
         } else if in_tag {
-            let word = before
-                .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                .next()
-                .unwrap_or("");
             for a in ATTRS {
                 if word.is_empty() || a.starts_with(word) {
                     items.push(a.to_string());
                 }
             }
         } else {
-            let word = before
-                .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                .next()
-                .unwrap_or("");
             for t in TAGS {
                 if word.is_empty() || t.starts_with(word) {
                     items.push(t.to_string());
@@ -1976,6 +2088,8 @@ pub struct NToken {
 #[derive(Clone, Debug)]
 pub struct NRule {
     pub selector: String,
+    /// The `@media` condition this rule belongs to, or empty when top-level.
+    pub media: String,
     pub start: usize,
     pub end: usize,
     pub decls: Vec<(String, String)>,
@@ -2292,10 +2406,21 @@ pub fn api_select_at(src: &str, offset: usize) -> usize {
 }
 
 pub fn api_css_rules(css: &str) -> Vec<NRule> {
+    api_css_rules_all(css)
+        .into_iter()
+        .filter(|r| r.media.is_empty())
+        .collect()
+}
+
+/// Every rule, including the ones inside `@media` blocks. The CSS Designer uses
+/// this; the cascade and the canvas keep using `api_css_rules`, where a
+/// breakpoint rule must not act as an unconditional declaration.
+pub fn api_css_rules_all(css: &str) -> Vec<NRule> {
     parse_css(css)
         .into_iter()
         .map(|r| NRule {
             selector: r.selector,
+            media: r.media,
             start: r.start,
             end: r.end,
             decls: r
@@ -2307,10 +2432,27 @@ pub fn api_css_rules(css: &str) -> Vec<NRule> {
         .collect()
 }
 
+/// The `@media` conditions in a stylesheet with how many rules each holds, in
+/// source order.
+pub fn api_css_media_list(css: &str) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for rule in parse_css(css) {
+        if rule.media.is_empty() {
+            continue;
+        }
+        if let Some(existing) = out.iter_mut().find(|(m, _)| m == &rule.media) {
+            existing.1 += 1;
+        } else {
+            out.push((rule.media, 1));
+        }
+    }
+    out
+}
+
 pub fn api_css_props(css: &str, selector: &str) -> Vec<(String, String)> {
     let rules = parse_css(css);
     let mut props: Vec<(String, String)> = Vec::new();
-    for r in rules.iter() {
+    for r in rules.iter().filter(|r| r.media.is_empty()) {
         for sel in r.selector.split(',') {
             if sel.trim() == selector.trim() {
                 for (name, _, vs, ve) in r.decls.iter() {
@@ -2335,7 +2477,7 @@ pub fn api_css_set(css: &str, selector: &str, prop: &str, value: &str) -> String
     if let Some(r) = rules
         .iter()
         .rev()
-        .find(|r| r.selector.split(',').any(|x| x.trim() == selector))
+        .find(|r| r.media.is_empty() && r.selector.split(',').any(|x| x.trim() == selector))
     {
         if let Some((_, _, vs, ve)) = r
             .decls
@@ -2354,6 +2496,278 @@ pub fn api_css_set(css: &str, selector: &str, prop: &str, value: &str) -> String
         );
     }
     format!("{}\n\n{} {{\n\t{}: {};\n}}\n", css.trim_end(), selector, prop, value)
+}
+
+/// Remove one declaration from the rule that matches `selector`. Used by the
+/// property inspector when a visual field is cleared, so class rules stay
+/// clean instead of ending up with `color: ;`.
+pub fn api_css_unset(css: &str, selector: &str, prop: &str) -> String {
+    let selector = selector.trim();
+    let mut hit: Option<(usize, usize)> = None;
+    for r in parse_css(css).iter().rev() {
+        if !r.media.is_empty() || !r.selector.split(',').any(|x| x.trim() == selector) {
+            continue;
+        }
+        if let Some((_, ns, _, ve)) = r
+            .decls
+            .iter()
+            .rev()
+            .find(|(n, _, _, _)| n.eq_ignore_ascii_case(prop))
+        {
+            hit = Some((*ns, *ve));
+            break;
+        }
+    }
+    let Some((start, value_end)) = hit else {
+        return css.to_string();
+    };
+    let mut end = value_end.min(css.len());
+    while end < css.len() && css.as_bytes()[end] == b';' {
+        end += 1;
+    }
+    let mut out = String::with_capacity(css.len());
+    out.push_str(&css[..start]);
+    out.push_str(&css[end..]);
+    out
+}
+
+/// Add or update a declaration inside a `min-width` media query. The rule is
+/// created on first use, which gives the visual editor a small mobile-first
+/// path without generating a second stylesheet.
+pub fn api_css_media_set(
+    css: &str,
+    selector: &str,
+    min_width: &str,
+    prop: &str,
+    value: &str,
+) -> String {
+    let selector = selector.trim();
+    let needle = format!("min-width:{}", min_width.trim().replace(' ', ""));
+    let mut from = 0usize;
+    while let Some(p) = find_ci(css, "@media", from) {
+        let Some(open) = css[p..].find('{').map(|q| p + q) else {
+            break;
+        };
+        let cond: String = css[p..open]
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if cond.contains(&needle) {
+            let mut depth = 0i32;
+            let mut close = None;
+            for (off, ch) in css[open..].char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(open + off);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(close) = close {
+                let inner = &css[open + 1..close];
+                let next = if value.trim().is_empty() {
+                    api_css_unset(inner, selector, prop)
+                } else {
+                    api_css_set(inner, selector, prop, value)
+                };
+                return format!("{}{}{}", &css[..open + 1], next, &css[close..]);
+            }
+        }
+        from = open + 1;
+    }
+    if value.trim().is_empty() {
+        return css.to_string();
+    }
+    format!(
+        "{}\n\n@media (min-width: {}) {{\n\t{} {{\n\t\t{}: {};\n\t}}\n}}\n",
+        css.trim_end(),
+        min_width,
+        selector,
+        prop,
+        value
+    )
+}
+
+/// Apply a declaration inside a stylesheet's existing media query, matching the
+/// condition by its text (for example `(max-width: 720px)`). The block is
+/// created when it is not there yet, so the CSS Designer can add a breakpoint
+/// and immediately write into it.
+pub fn api_css_set_in_media(
+    css: &str,
+    selector: &str,
+    media: &str,
+    prop: &str,
+    value: &str,
+) -> String {
+    let selector = selector.trim();
+    let media = media.trim();
+    if media.is_empty() {
+        return api_css_set(css, selector, prop, value);
+    }
+    let want: String = media
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let mut from = 0usize;
+    while let Some(p) = find_ci(css, "@media", from) {
+        let Some(open) = css[p..].find('{').map(|q| p + q) else {
+            break;
+        };
+        let cond: String = css[p + "@media".len()..open]
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if cond == want {
+            let mut depth = 0i32;
+            let mut close = None;
+            for (off, ch) in css[open..].char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(open + off);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(close) = close {
+                let inner = &css[open + 1..close];
+                let next = if value.trim().is_empty() {
+                    api_css_unset(inner, selector, prop)
+                } else {
+                    api_css_set(inner, selector, prop, value)
+                };
+                return format!("{}{}{}", &css[..open + 1], next, &css[close..]);
+            }
+        }
+        from = open + 1;
+    }
+    if value.trim().is_empty() {
+        return css.to_string();
+    }
+    format!(
+        "{}\n\n@media {} {{\n\t{} {{\n\t\t{}: {};\n\t}}\n}}\n",
+        css.trim_end(),
+        media,
+        selector,
+        prop,
+        value
+    )
+}
+
+/// Apply a declaration to the generated class stylesheet, or inline when the
+/// element has no class. This is the class-first path used by the visual
+/// property inspector.
+pub fn api_style_class_set(src: &str, node_id: usize, prop: &str, value: &str) -> String {
+    let parsed = parse(src);
+    let Some(node) = parsed.nodes.get(node_id) else {
+        return src.to_string();
+    };
+    if node.kind != 0 {
+        return src.to_string();
+    }
+    let Some(class) = class_token(node) else {
+        return write_style(src, node_id, &[(prop, value)]);
+    };
+    let selector = format!(".{class}");
+    write_class_rule(src, node_id, |css| {
+        if value.trim().is_empty() {
+            api_css_unset(css, &selector, prop)
+        } else {
+            api_css_set(css, &selector, prop, value)
+        }
+    })
+}
+
+/// The same class-first rule writer, but inside a `min-width` media query.
+pub fn api_style_class_media(
+    src: &str,
+    node_id: usize,
+    min_width: &str,
+    prop: &str,
+    value: &str,
+) -> String {
+    let parsed = parse(src);
+    let Some(node) = parsed.nodes.get(node_id) else {
+        return src.to_string();
+    };
+    if node.kind != 0 || class_token(node).is_none() {
+        return src.to_string();
+    }
+    let selector = match class_token(node) {
+        Some(class) => format!(".{class}"),
+        None => return src.to_string(),
+    };
+    write_class_rule(src, node_id, |css| {
+        api_css_media_set(css, &selector, min_width, prop, value)
+    })
+}
+
+/// The first class token of an element, if any.
+fn class_token(node: &Node) -> Option<String> {
+    node.attrs
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("class"))
+        .and_then(|a| a.value.split_whitespace().next())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+/// Rewrite the contents of a generated class stylesheet, creating it just
+/// before `</head>` when needed. `make` receives the current stylesheet text.
+fn write_class_rule<F>(src: &str, _node_id: usize, make: F) -> String
+where
+    F: FnOnce(&str) -> String,
+{
+    let parsed = parse(src);
+    let marker = parsed.nodes.iter().find(|n| {
+        n.kind == 0
+            && n.tag.eq_ignore_ascii_case("style")
+            && n.attrs
+                .iter()
+                .any(|a| a.name.eq_ignore_ascii_case("data-webcraft"))
+    });
+    if let Some(style) = marker {
+        let start = style.open_end.min(src.len());
+        let end = style.inner_end.min(src.len()).max(start);
+        let css = make(&src[start..end]);
+        let mut out = String::with_capacity(src.len() + css.len());
+        out.push_str(&src[..start]);
+        out.push('\n');
+        out.push_str(css.trim());
+        out.push('\n');
+        out.push_str(&src[end..]);
+        return out;
+    }
+    let css = make("");
+    if css.trim().is_empty() {
+        return src.to_string();
+    }
+    let block = format!(
+        "<style data-webcraft=\"classes\">\n{}\n</style>\n",
+        css.trim()
+    );
+    // Insert at the end of the body so existing element ids (and therefore the
+    // current selection) do not shift when the block appears.
+    let at = find_ci(src, "</body>", 0)
+        .or_else(|| find_ci(src, "</html>", 0))
+        .unwrap_or(src.len());
+    let mut out = String::with_capacity(src.len() + block.len());
+    out.push_str(&src[..at]);
+    out.push_str(&block);
+    out.push_str(&src[at..]);
+    out
 }
 
 pub fn api_find(src: &str, needle: &str, match_case: bool) -> Vec<(usize, usize, usize)> {
@@ -2438,6 +2852,28 @@ pub fn api_complete(src: &str, offset: usize, kind: u32) -> Vec<String> {
             "alt", "class", "content", "data-", "height", "href", "id", "lang", "rel", "src",
             "style", "title", "type", "width",
         ];
+        const SNIPPETS: &[(&str, &str)] = &[
+            (
+                "doctype",
+                "<!DOCTYPE html>\n",
+            ),
+            (
+                "linkcss",
+                "<link rel=\"stylesheet\" href=\"styles.css\">",
+            ),
+            (
+                "navlist",
+                "<nav>\n\t<ul>\n\t\t<li><a href=\"#\">Item</a></li>\n\t</ul>\n</nav>",
+            ),
+            (
+                "card",
+                "<article class=\"card\">\n\t<h2>Title</h2>\n\t<p>Text</p>\n</article>",
+            ),
+            (
+                "formgroup",
+                "<div class=\"form-group\">\n\t<label for=\"field\">Label</label>\n\t<input id=\"field\" name=\"field\" type=\"text\">\n</div>",
+            ),
+        ];
         let in_tag = before
             .rfind('<')
             .map(|p| p > before.rfind('>').unwrap_or(0))
@@ -2446,6 +2882,15 @@ pub fn api_complete(src: &str, offset: usize, kind: u32) -> Vec<String> {
             .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .next()
             .unwrap_or("");
+        if !in_tag {
+            // Local snippets, matched by name so a half-typed word can expand
+            // into a small accessible block without leaving the editor.
+            for (name, body) in SNIPPETS {
+                if word.len() >= 2 && name.starts_with(word) {
+                    items.push(body.to_string());
+                }
+            }
+        }
         if in_tag {
             for a in ATTRS {
                 if word.is_empty() || a.starts_with(word) {

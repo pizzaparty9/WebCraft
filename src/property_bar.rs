@@ -5,12 +5,12 @@
 //! style or attributes, mirroring the web build's inspector.
 
 use eframe::egui::{
-    self, Align, Align2, Color32, ComboBox, FontId, Id, Key, Layout, Margin, Pos2, Rect, RichText,
-    Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    self, Align2, Color32, ComboBox, FontId, Id, Key, Margin, Pos2, Rect, RichText, Sense, Stroke,
+    TextEdit, Ui, Vec2,
 };
 
 use crate::theme;
-use crate::{attr, App};
+use crate::{App, attr};
 
 pub(crate) const FONT_STACKS: [(&str, &str); 13] = [
     ("", "Default"),
@@ -20,10 +20,16 @@ pub(crate) const FONT_STACKS: [(&str, &str); 13] = [
     ("Arial, Helvetica, sans-serif", "Arial (sans-serif)"),
     ("Helvetica, Arial, sans-serif", "Helvetica (sans-serif)"),
     ("Verdana, sans-serif", "Verdana (sans-serif)"),
-    ("'Century Gothic', sans-serif", "Century Gothic (sans-serif)"),
+    (
+        "'Century Gothic', sans-serif",
+        "Century Gothic (sans-serif)",
+    ),
     ("'Trebuchet MS', sans-serif", "Trebuchet MS (sans-serif)"),
     ("Tahoma, sans-serif", "Tahoma (sans-serif)"),
-    ("'Courier New', Courier, monospace", "Courier New (monospace)"),
+    (
+        "'Courier New', Courier, monospace",
+        "Courier New (monospace)",
+    ),
     ("Impact, sans-serif", "Impact (display)"),
     ("system-ui, sans-serif", "System UI (sans-serif)"),
 ];
@@ -71,9 +77,7 @@ pub(crate) fn to_hex(c: Color32) -> String {
 }
 
 fn small(ui: &mut Ui, text: impl Into<String>) -> egui::Response {
-    ui.add(
-        egui::Button::new(RichText::new(text.into()).size(9.5)).frame(false),
-    )
+    ui.add(egui::Button::new(RichText::new(text.into()).size(9.5)).frame(false))
 }
 
 impl App {
@@ -83,13 +87,10 @@ impl App {
             return;
         }
         let value = value.trim().to_string();
-        if value.is_empty() {
-            // An empty value resets the declaration to nothing meaningful.
-            let html = dw_engine::api_style_set(&self.html_text(), id, prop, "");
-            self.set_html(html);
-            return;
-        }
-        let html = dw_engine::api_style_set(&self.html_text(), id, prop, &value);
+        // Class-first: an element with a class gets a clean `.class` rule in
+        // the generated stylesheet. Only classless elements fall back to an
+        // inline declaration.
+        let html = dw_engine::api_style_class_set(&self.html_text(), id, prop, &value);
         self.set_html(html);
     }
 
@@ -114,16 +115,38 @@ impl App {
     /// The Property inspector. `ui` is the whole bar strip.
     pub fn property_bar(&mut self, ui: &mut Ui) {
         let rect = ui.max_rect();
-        ui.painter().rect_filled(rect, 0, theme::PANEL);
+        theme::vgrad(
+            ui.painter(),
+            rect,
+            Color32::from_rgb(0x2d, 0x30, 0x35),
+            Color32::from_rgb(0x26, 0x28, 0x2d),
+        );
         ui.painter().line_segment(
             [rect.left_top(), rect.right_top()],
-            Stroke::new(1.0, theme::BORDER),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
         );
 
         // Header strip: "Property" + HTML/CSS tabs + collapse chevron.
         let header_h = 22.0;
         let header = Rect::from_min_size(rect.left_top(), Vec2::new(rect.width(), header_h));
         let p = ui.painter().clone();
+        theme::vgrad(
+            &p,
+            header,
+            Color32::from_rgb(0x2b, 0x2e, 0x33),
+            Color32::from_rgb(0x23, 0x25, 0x29),
+        );
+        p.line_segment(
+            [header.left_bottom(), header.right_bottom()],
+            Stroke::new(1.0, theme::BORDER),
+        );
+        p.line_segment(
+            [
+                Pos2::new(header.left(), header.bottom() + 1.0),
+                Pos2::new(header.right(), header.bottom() + 1.0),
+            ],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 8)),
+        );
         p.text(
             Pos2::new(header.left() + 8.0, header.center().y),
             Align2::LEFT_CENTER,
@@ -137,15 +160,29 @@ impl App {
             let r = Rect::from_min_size(Pos2::new(x, tab_y - 9.0), Vec2::new(44.0, 18.0));
             let active = self.prop_tab == i as u8;
             if active {
-                p.rect_filled(r, 2, theme::ACCENT_SOFT);
+                theme::raised(
+                    &p,
+                    r,
+                    3,
+                    theme::ACCENT_SOFT,
+                    Color32::from_rgb(0x20, 0x39, 0x50),
+                    60,
+                );
             }
             let resp = ui.interact(r, Id::new(("dw_prop_tab", i)), Sense::click());
+            if !active && resp.hovered() {
+                p.rect_filled(r, 3, Color32::from_rgba_unmultiplied(255, 255, 255, 12));
+            }
             p.text(
                 r.center(),
                 Align2::CENTER_CENTER,
                 *label,
                 FontId::proportional(10.0),
-                if active { Color32::WHITE } else { theme::TEXT_DIM },
+                if active {
+                    Color32::WHITE
+                } else {
+                    theme::TEXT_DIM
+                },
             );
             if resp.clicked() {
                 self.prop_tab = i as u8;
@@ -180,10 +217,7 @@ impl App {
         }
 
         // Body: four rows, scrolls sideways if the window is narrow.
-        let body = Rect::from_min_max(
-            rect.min + Vec2::new(0.0, header_h),
-            rect.max,
-        );
+        let body = Rect::from_min_max(rect.min + Vec2::new(0.0, header_h), rect.max);
         let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
         egui::ScrollArea::horizontal()
             .id_salt("dw_prop_bar_scroll")
@@ -273,20 +307,27 @@ impl App {
                 ("U", "underline"),
                 ("S", "strike"),
             ] {
-                if ui.add(egui::Button::new(RichText::new(label).strong().size(9.5))
-                    .min_size(Vec2::new(22.0, 18.0)))
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(label).strong().size(9.5))
+                            .min_size(Vec2::new(22.0, 18.0)),
+                    )
                     .clicked()
                 {
                     self.toggle_text_style(kind);
                 }
             }
-            if ui.button(RichText::new("Clear").size(9.5))
+            if ui
+                .button(RichText::new("Clear").size(9.5))
                 .on_hover_text("Clear formatting")
                 .clicked()
             {
                 self.clear_formatting();
             }
-            if ui.button(RichText::new("Page Properties…").size(9.5)).clicked() {
+            if ui
+                .button(RichText::new("Page Properties…").size(9.5))
+                .clicked()
+            {
                 self.open_page_properties();
             }
         });
@@ -315,7 +356,10 @@ impl App {
                 self.apply_style_attr("font-family", &font_pick);
             }
             ui.label(RichText::new("Size").size(8.5).color(theme::TEXT_FAINT));
-            if small(ui, "A−").on_hover_text("Decrease font size").clicked() {
+            if small(ui, "A−")
+                .on_hover_text("Decrease font size")
+                .clicked()
+            {
                 self.bump_font_size(-1);
             }
             let size_resp = ui.add(
@@ -329,12 +373,16 @@ impl App {
                 let value = self.bar_font_size.clone();
                 self.apply_style_attr("font-size", &value);
             }
-            if small(ui, "A+").on_hover_text("Increase font size").clicked() {
+            if small(ui, "A+")
+                .on_hover_text("Increase font size")
+                .clicked()
+            {
                 self.bump_font_size(1);
             }
             ui.separator();
             ui.label(RichText::new("Colour").size(8.5).color(theme::TEXT_FAINT));
-            let mut current = hex_color(&self.bar_color).unwrap_or(Color32::from_rgb(0xd2, 0xd2, 0xd2));
+            let mut current =
+                hex_color(&self.bar_color).unwrap_or(Color32::from_rgb(0xd2, 0xd2, 0xd2));
             if ui.color_edit_button_srgba(&mut current).changed() {
                 let hex = to_hex(current);
                 self.bar_color = hex.clone();
@@ -342,7 +390,12 @@ impl App {
             }
             ui.separator();
             ui.label(RichText::new("Align").size(8.5).color(theme::TEXT_FAINT));
-            for (align, _label) in [("left", "Align left"), ("center", "Align center"), ("right", "Align right"), ("justify", "Justify")] {
+            for (align, _label) in [
+                ("left", "Align left"),
+                ("center", "Align center"),
+                ("right", "Align right"),
+                ("justify", "Justify"),
+            ] {
                 if self.align_button(ui, align) {
                     self.bar_align = align.to_string();
                     self.apply_style_attr("text-align", align);
@@ -424,7 +477,8 @@ impl App {
             if Self::commit(&li_resp, ui) {
                 self.apply_li_value();
             }
-            if ui.button(RichText::new("List Item…").size(9.5))
+            if ui
+                .button(RichText::new("List Item…").size(9.5))
                 .on_hover_text("Set the value of a list item (li)")
                 .clicked()
             {
@@ -432,16 +486,22 @@ impl App {
             }
             ui.separator();
             ui.label(
-                RichText::new("Changes apply to the selected element and are written to the source.")
-                    .size(8.5)
-                    .color(theme::TEXT_FAINT),
+                RichText::new(
+                    "Changes apply to the selected element and are written to the source.",
+                )
+                .size(8.5)
+                .color(theme::TEXT_FAINT),
             );
         });
 
         // Row 4: Line height · Letter spacing · Transform · Vertical align · Centre
         ui.horizontal(|ui| {
             ui.add_space(6.0);
-            ui.label(RichText::new("Line height").size(8.5).color(theme::TEXT_FAINT));
+            ui.label(
+                RichText::new("Line height")
+                    .size(8.5)
+                    .color(theme::TEXT_FAINT),
+            );
             let lh_resp = ui.add(
                 TextEdit::singleline(&mut self.bar_line_height)
                     .desired_width(52.0)
@@ -453,7 +513,11 @@ impl App {
                 let value = self.bar_line_height.clone();
                 self.apply_style_attr("line-height", &value);
             }
-            ui.label(RichText::new("Letter spacing").size(8.5).color(theme::TEXT_FAINT));
+            ui.label(
+                RichText::new("Letter spacing")
+                    .size(8.5)
+                    .color(theme::TEXT_FAINT),
+            );
             let ls_resp = ui.add(
                 TextEdit::singleline(&mut self.bar_letter)
                     .desired_width(52.0)
@@ -466,7 +530,11 @@ impl App {
                 self.apply_style_attr("letter-spacing", &value);
             }
             ui.separator();
-            ui.label(RichText::new("Transform").size(8.5).color(theme::TEXT_FAINT));
+            ui.label(
+                RichText::new("Transform")
+                    .size(8.5)
+                    .color(theme::TEXT_FAINT),
+            );
             let current_transform = if self.bar_transform.is_empty() {
                 "none".to_string()
             } else {
@@ -540,7 +608,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(6.0);
             ui.label(RichText::new("Selector").size(8.5).color(theme::TEXT_FAINT));
-            ui.label(RichText::new(&self.css_sel).size(9.0).color(theme::TEXT).monospace());
+            ui.label(
+                RichText::new(&self.css_sel)
+                    .size(9.0)
+                    .color(theme::TEXT)
+                    .monospace(),
+            );
             ui.separator();
             ui.label(RichText::new("Font").size(8.5).color(theme::TEXT_FAINT));
             let current = self.bar_font.clone();
@@ -587,7 +660,8 @@ impl App {
                 let value = self.bar_color.clone();
                 self.apply_style_attr("color", &value);
             }
-            let mut current = hex_color(&self.bar_color).unwrap_or(Color32::from_rgb(0x22, 0x20, 0x1d));
+            let mut current =
+                hex_color(&self.bar_color).unwrap_or(Color32::from_rgb(0x22, 0x20, 0x1d));
             if ui
                 .color_edit_button_srgba(&mut current)
                 .on_hover_text("Advanced colour picker")
@@ -714,7 +788,7 @@ impl App {
         out
     }
 
-    fn bump_font_size(&mut self, delta: i32) {
+    pub(crate) fn bump_font_size(&mut self, delta: i32) {
         let current = self
             .bar_font_size
             .trim()
@@ -779,7 +853,11 @@ impl App {
 
     fn apply_li_value(&mut self) {
         let Some(id) = self.selected else { return };
-        let tag_ok = self.dom.get(id).map(|n| n.kind == 0 && n.tag.eq_ignore_ascii_case("li")).unwrap_or(false);
+        let tag_ok = self
+            .dom
+            .get(id)
+            .map(|n| n.kind == 0 && n.tag.eq_ignore_ascii_case("li"))
+            .unwrap_or(false);
         if !tag_ok {
             self.toast("Select a list item (li) first");
             return;
@@ -805,7 +883,14 @@ impl App {
             p.rect_filled(rect, 2, theme::HOVER_ROW);
         }
         let c = rect.center();
-        let stroke = Stroke::new(1.3, if active { Color32::WHITE } else { theme::TEXT_DIM });
+        let stroke = Stroke::new(
+            1.3,
+            if active {
+                Color32::WHITE
+            } else {
+                theme::TEXT_DIM
+            },
+        );
         let rows = [-3.2f32, 0.0, 3.2];
         let widths = match align {
             "left" => [10.0, 6.0, 10.0],
@@ -844,7 +929,10 @@ mod tests {
     #[test]
     fn parses_hex_colors() {
         assert_eq!(hex_color("#fff"), Some(Color32::from_rgb(255, 255, 255)));
-        assert_eq!(hex_color("#3b3c2d"), Some(Color32::from_rgb(0x3b, 0x3c, 0x2d)));
+        assert_eq!(
+            hex_color("#3b3c2d"),
+            Some(Color32::from_rgb(0x3b, 0x3c, 0x2d))
+        );
         assert_eq!(hex_color("zz"), None);
     }
 }

@@ -18,11 +18,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use html5ever::interface::{
-    ElementFlags, NextParserState, NodeOrText, QuirksMode, TreeSink,
-};
+use html5ever::interface::{ElementFlags, NextParserState, NodeOrText, QuirksMode, TreeSink};
 use html5ever::tendril::{StrTendril, TendrilSink};
-use html5ever::{parse_document, Attribute, ExpandedName, ParseOpts, QualName};
+use html5ever::{Attribute, ExpandedName, ParseOpts, QualName, parse_document};
 
 // ---------------------------------------------------------------------------
 // A small arena DOM that html5ever can build into.
@@ -124,7 +122,11 @@ impl HtmlDom {
 
     fn insert_text_before(&mut self, parent: Handle, sibling: Handle, text: StrTendril) {
         // Merge with the immediately preceding text node, as html5ever expects.
-        if let Some(pos) = self.nodes[parent].children.iter().position(|c| *c == sibling) {
+        if let Some(pos) = self.nodes[parent]
+            .children
+            .iter()
+            .position(|c| *c == sibling)
+        {
             if pos > 0 {
                 let previous = self.nodes[parent].children[pos - 1];
                 if let DomKind::Text(existing) = &mut self.nodes[previous].kind {
@@ -195,12 +197,7 @@ impl TreeSink for HtmlDom {
             name,
             attrs: attrs
                 .into_iter()
-                .map(|attr| {
-                    (
-                        attr.name.local.as_ref().to_string(),
-                        attr.value.to_string(),
-                    )
-                })
+                .map(|attr| (attr.name.local.as_ref().to_string(), attr.value.to_string()))
                 .collect(),
             template_contents: None,
         }));
@@ -268,10 +265,7 @@ impl TreeSink for HtmlDom {
     fn pop(&mut self, _node: &Handle) {}
 
     fn get_template_contents(&mut self, target: &Handle) -> Handle {
-        self.templates
-            .get(target)
-            .copied()
-            .unwrap_or(*target)
+        self.templates.get(target).copied().unwrap_or(*target)
     }
 
     fn same_node(&self, x: &Handle, y: &Handle) -> bool {
@@ -366,8 +360,20 @@ pub fn is_page_path(path: &Path) -> bool {
             .map(|s| s.to_string_lossy().to_lowercase())
             .unwrap_or_default()
             .as_str(),
-        "html" | "htm" | "xhtml" | "shtml" | "shtm" | "php" | "php3" | "php4" | "php5"
-            | "phtml" | "asp" | "aspx" | "jsp" | "cfm"
+        "html"
+            | "htm"
+            | "xhtml"
+            | "shtml"
+            | "shtm"
+            | "php"
+            | "php3"
+            | "php4"
+            | "php5"
+            | "phtml"
+            | "asp"
+            | "aspx"
+            | "jsp"
+            | "cfm"
     )
 }
 
@@ -385,29 +391,106 @@ pub fn is_server_page(path: &Path) -> bool {
 }
 
 /// Replace every server-side block with spaces, keeping the newlines and the
-/// byte length. The result can be read by an HTML parser without PHP tags
-/// turning into fake elements, and offsets still line up with the real file.
+/// byte length. The result can be read by an HTML parser without PHP, JSP,
+/// ColdFusion or SSI tags turning into fake elements, and offsets still line up
+/// with the real file.
 pub fn mask_server_code(src: &str) -> String {
     let bytes = src.as_bytes();
     let mut out = bytes.to_vec();
     let mut i = 0usize;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'<' && bytes[i + 1] == b'?' {
-            let end = src[i + 2..]
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let tail = &src[i..];
+        let cf_open = tail
+            .get(..3)
+            .map(|s| s.eq_ignore_ascii_case("<cf"))
+            .unwrap_or(false);
+        let cf_close = tail
+            .get(..4)
+            .map(|s| s.eq_ignore_ascii_case("</cf"))
+            .unwrap_or(false);
+        let end = if tail.starts_with("<!---") {
+            tail[5..]
+                .find("--->")
+                .map(|p| i + 5 + p + 4)
+                .unwrap_or(bytes.len())
+        } else if tail.starts_with("<?") {
+            tail[2..]
                 .find("?>")
                 .map(|p| i + 2 + p + 2)
-                .unwrap_or(bytes.len());
-            for b in &mut out[i..end] {
-                if *b != b'\n' && *b != b'\r' {
-                    *b = b' ';
-                }
-            }
-            i = end;
+                .unwrap_or(bytes.len())
+        } else if tail.starts_with("<%") {
+            tail[2..]
+                .find("%>")
+                .map(|p| i + 2 + p + 2)
+                .unwrap_or(bytes.len())
+        } else if cf_open || cf_close {
+            tail.find('>').map(|p| i + p + 1).unwrap_or(bytes.len())
         } else {
             i += 1;
+            continue;
+        };
+        if end <= i {
+            i += 1;
+            continue;
         }
+        for b in &mut out[i..end] {
+            if *b != b'\n' && *b != b'\r' {
+                *b = b' ';
+            }
+        }
+        i = end;
     }
     String::from_utf8(out).unwrap_or_else(|_| src.to_string())
+}
+
+/// True when the text contains syntax the native preview cannot execute:
+/// PHP, JSP/ASP scriptlets, ColdFusion tags/comments or server-side includes.
+/// Visual edits stop at these blocks instead of deleting them.
+pub fn contains_server_code(src: &str) -> bool {
+    if src.contains("<?") || src.contains("<%") || src.contains("<!---") {
+        return true;
+    }
+    let lower = src.to_ascii_lowercase();
+    lower.contains("<cf") || lower.contains("<!--#")
+}
+
+/// Human-readable server context for the code editor badge: a short label and
+/// a one-line hint. `None` for ordinary HTML/CSS/JS files.
+pub fn server_context(path: &Path, text: &str) -> Option<(&'static str, &'static str)> {
+    let ext = path
+        .extension()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let label = match ext.as_str() {
+        "php" | "php3" | "php4" | "php5" | "phtml" => "PHP",
+        "jsp" => "JSP",
+        "asp" | "aspx" => "ASP",
+        "cfm" | "cfml" => "ColdFusion",
+        "shtml" | "shtm" => "SSI",
+        "cgi" | "pl" => "CGI",
+        _ => {
+            let lower = text.to_ascii_lowercase();
+            if lower.contains("<cf") || lower.contains("<!---") {
+                "ColdFusion"
+            } else if text.contains("<%") {
+                "JSP / ASP"
+            } else if text.contains("<?") {
+                "PHP"
+            } else if lower.contains("<!--#") {
+                "SSI"
+            } else {
+                return None;
+            }
+        }
+    };
+    Some((
+        label,
+        "Server blocks stay opaque and intact. Their output needs a testing server; the HTML around them previews locally.",
+    ))
 }
 
 /// Which page a folder should open by default. A PHP site usually keeps its
@@ -709,9 +792,15 @@ fn css_imports(css: &str) -> Vec<String> {
         let after = &rest[open + 4..];
         let after = after.trim_start();
         let (target, used) = if let Some(strip) = after.strip_prefix('"') {
-            (strip.split('"').next().unwrap_or(""), after.len() - strip.len() + 1)
+            (
+                strip.split('"').next().unwrap_or(""),
+                after.len() - strip.len() + 1,
+            )
         } else if let Some(strip) = after.strip_prefix('\'') {
-            (strip.split('\'').next().unwrap_or(""), after.len() - strip.len() + 1)
+            (
+                strip.split('\'').next().unwrap_or(""),
+                after.len() - strip.len() + 1,
+            )
         } else {
             (after.split(')').next().unwrap_or(""), after.len())
         };
@@ -790,7 +879,8 @@ pub fn scan_site(root: &Path) -> SiteScan {
 
 fn walk_dir(dir: &Path, depth: usize, scan: &mut SiteScan) {
     let Ok(read) = fs::read_dir(dir) else {
-        scan.warnings.push(format!("Could not read {}", dir.display()));
+        scan.warnings
+            .push(format!("Could not read {}", dir.display()));
         return;
     };
     let mut entries: Vec<(PathBuf, bool, u64)> = Vec::new();
@@ -799,7 +889,9 @@ fn walk_dir(dir: &Path, depth: usize, scan: &mut SiteScan) {
         if skip_name(&name) {
             continue;
         }
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_symlink() {
             continue;
         }
@@ -814,7 +906,12 @@ fn walk_dir(dir: &Path, depth: usize, scan: &mut SiteScan) {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_lowercase()
-                .cmp(&b.0.file_name().unwrap_or_default().to_string_lossy().to_lowercase())
+                .cmp(
+                    &b.0.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase(),
+                )
         })
     });
 
@@ -868,9 +965,7 @@ fn walk_dir(dir: &Path, depth: usize, scan: &mut SiteScan) {
                             ));
                         }
                     }
-                    Err(err) => scan
-                        .warnings
-                        .push(format!("{}: {err}", path.display())),
+                    Err(err) => scan.warnings.push(format!("{}: {err}", path.display())),
                 }
             }
             scan.files.push(SiteFile {
@@ -941,10 +1036,15 @@ fn resolve_reference(doc: &Path, root: &Path, raw: &str) -> Option<PathBuf> {
         return None;
     }
     let lower = raw.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ftp://") {
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ftp://")
+    {
         return None;
     }
-    let clean = raw.split(['?', '#']).next().unwrap_or(raw).replace('\\', "/");
+    let clean = raw
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(raw)
+        .replace('\\', "/");
     let decoded = percent_decode(&clean);
     let base = doc.parent().unwrap_or(root);
     let mut path = if decoded.starts_with('/') {
@@ -1016,13 +1116,54 @@ mod tests {
             "line numbers must survive masking"
         );
         assert!(!masked.contains("<?php"));
-        assert!(!masked.contains("fake"), "PHP output must not become markup");
+        assert!(
+            !masked.contains("fake"),
+            "PHP output must not become markup"
+        );
         let page = parse_html(&masked);
         assert_eq!(page.title, "Real");
-        assert!(page.elements.iter().any(|el| el.tag == "h1" && el.text == "Real heading"));
+        assert!(
+            page.elements
+                .iter()
+                .any(|el| el.tag == "h1" && el.text == "Real heading")
+        );
         assert!(page.elements.iter().any(|el| el.tag == "a"));
         // No element was invented inside the masked block.
         assert!(!page.elements.iter().any(|el| el.text.contains("fake")));
+    }
+
+    #[test]
+    fn jsp_coldfusion_and_ssi_blocks_are_masked() {
+        let src = "<!DOCTYPE html>\n<html><head><title>Shop</title></head><body>\n\
+                   <% if (user != null) { %><p>Hello</p><% } %>\n\
+                   <cfif x GT 1><cfset y = 2></cfif>\n\
+                   <!--- private note --->\n\
+                   <!--#include virtual=\"/nav.html\" -->\n\
+                   <h1>Real</h1></body></html>";
+        let masked = mask_server_code(src);
+        assert_eq!(masked.len(), src.len(), "byte offsets must survive masking");
+        assert_eq!(
+            masked.matches('\n').count(),
+            src.matches('\n').count(),
+            "line numbers must survive masking"
+        );
+        assert!(!masked.contains("<%"));
+        assert!(!masked.to_ascii_lowercase().contains("<cf"));
+        assert!(!masked.contains("<!---"));
+        assert!(contains_server_code(src));
+        assert!(!contains_server_code("<h1>plain</h1>"));
+        let page = parse_html(&masked);
+        assert_eq!(page.title, "Shop");
+        assert!(
+            page.elements
+                .iter()
+                .any(|el| el.tag == "h1" && el.text == "Real")
+        );
+        assert!(!page.elements.iter().any(|el| el.text.contains("private")));
+        assert!(is_page_path(Path::new("cart.jsp")));
+        assert!(is_server_page(Path::new("shop.cfm")));
+        assert_eq!(server_context(Path::new("cart.jsp"), "").unwrap().0, "JSP");
+        assert_eq!(server_context(Path::new("page.html"), "<h1>x</h1>"), None);
     }
 
     #[test]
@@ -1048,10 +1189,10 @@ mod tests {
         assert_eq!(page.stylesheet_count, 1);
         assert_eq!(page.link_count, 1);
         assert_eq!(page.image_count, 1);
-        assert!(page
-            .elements
-            .iter()
-            .any(|el| el.tag == "h1" && el.id == "hero" && el.class == "big" && el.text == "Hello"));
+        assert!(page.elements.iter().any(|el| el.tag == "h1"
+            && el.id == "hero"
+            && el.class == "big"
+            && el.text == "Hello"));
     }
 
     #[test]
@@ -1066,10 +1207,11 @@ mod tests {
         let page = parse_html(
             "<html><head><style type=\"text/css\">@import url(\"css/screen.css\");</style></head></html>",
         );
-        assert!(page
-            .related
-            .iter()
-            .any(|(path, kind)| path == "css/screen.css" && *kind == 1));
+        assert!(
+            page.related
+                .iter()
+                .any(|(path, kind)| path == "css/screen.css" && *kind == 1)
+        );
     }
 
     fn scratch_site(tag: &str) -> PathBuf {
