@@ -1,7 +1,37 @@
 # WebCraft
-a DW alternative in rust
 
-## Release builds
+WebCraft is a visual website authoring application built with Rust.
+
+## Getting started
+
+1. Open the [Releases page](https://github.com/pizzaparty9/WebCraft/releases)
+   and download the ZIP for your computer, if one is available:
+   - **Windows ARM64:** `WebCraft-<version>-aarch64-pc-windows-msvc.zip`
+   - **Windows x64:** `WebCraft-<version>-x86_64-pc-windows-msvc.zip`
+   - **Linux x64:** `WebCraft-<version>-x86_64-unknown-linux-gnu.zip`
+2. Extract all files from the ZIP into a folder of your choice. These are
+   portable builds; there is no installer.
+3. On Windows, run `WebCraft.exe` from that folder. Keep `vcruntime140.dll`
+   alongside it. On Linux, open a terminal in the extracted folder and run:
+
+   ```sh
+   chmod +x WebCraft
+   ./WebCraft
+   ```
+
+Linux builds require a compatible x64 Linux system, a graphical environment,
+and compatible system libraries; those libraries are not included in the ZIP.
+
+WebCraft creates sample sites when it starts. Try a sample, or use the welcome
+screen to open a site folder. Keep your own work outside the generated
+Northlight sample folder: its HTML and CSS can be replaced when sample data is
+updated or a sample file is missing. On Windows the samples and app settings
+are stored under `%LOCALAPPDATA%\WebCraft`; if `LOCALAPPDATA` is unavailable,
+the app uses the system temporary directory instead.
+
+## Developer information
+
+### Release builds
 
 From PowerShell in the repository root, build for Windows with:
 
@@ -55,7 +85,7 @@ included in this repository or the ZIP. Keep your own edits outside the
 generated Northlight sample: its HTML and CSS are overwritten when the
 application's internal sample version changes.
 
-## Versioning
+### Versioning
 
 The application version is the `version` field in the root `Cargo.toml`,
 currently `0.1.0`. Cargo uses semantic versioning (`major.minor.patch`); for
@@ -71,7 +101,7 @@ The scripts stop on errors and do not install tools or change the system PATH.
 If PowerShell blocks scripts, invoke one for that process only with, for
 example, `powershell -ExecutionPolicy Bypass -File .\scripts\build-arm64.ps1`.
 
-## Testing
+### Testing
 
 Rust tests live in the existing Cargo project rather than a separate test
 project. Run the application unit tests and engine integration tests from the
